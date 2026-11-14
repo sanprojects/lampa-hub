@@ -21,7 +21,7 @@
     var PRIORITY = ['lampaplugins', 'skaztv', 'k03mad', 'bylampa', 'lampaguide', 'github'];
     /* доверенные источники: магазины, из которых собран хаб (их плагины идут первыми) */
     var TRUSTED = ['lampaplugins', 'skaztv', 'k03mad', 'bylampa', 'lampaguide'];
-    var GH_QUERIES = ['topic:lampa-plugin', 'topic:lampa-plugins', 'lampa plugin in:name,description fork:false'];
+    var GH_QUERIES = ['topic:lampa-plugin', 'topic:lampa-plugins', 'topic:lampa-tv', 'lampa plugin in:name,description fork:false'];
 
     /* ------------------------------------------------------------------ helpers */
     function ls(k, d) { try { var v = Lampa.Storage.get(k, d === undefined ? '{}' : d); return v == null ? d : v; } catch (e) { return d; } }
@@ -362,13 +362,42 @@
     /* ------------------------------------------------------------------ refresh (stores + GitHub + probes) */
     var refreshing = false;
 
-    function queue(items, worker, parallel, done) {
-        var i = 0, active = 0, finished = false;
+    /* Ход обновления: этап, сколько из скольких, что сейчас и общий процент. Живёт вне страницы,
+       так что фоновое автообновление тоже видно, если открыть хаб посреди него. */
+    var prog = null, progNode = null;
+    /* доли этапов в общей полосе: магазины, поиск в GitHub, разбор репозиториев, проверка установленных */
+    var PROG_SPAN = { stores: [0, 30], search: [30, 40], repos: [40, 85], probe: [85, 100] };
+    function setProg(stage, title, done, total, what) {
+        var sp = PROG_SPAN[stage] || [0, 100], f = total ? Math.min(done / total, 1) : 1;
+        prog = { stage: stage, title: title, done: done, total: total, what: what || '', pct: Math.round(sp[0] + (sp[1] - sp[0]) * f) };
+        syncProg();
+    }
+    function progSub() {
+        if (!prog) return null;
+        return prog.title + (prog.total ? ' ' + prog.done + '/' + prog.total : '') + (prog.what ? ' · ' + prog.what : '');
+    }
+    function syncProg() {
+        if (!progNode) return;
+        var sub = progNode.querySelector('.hub-act__sub'), bar = progNode.querySelector('.hub-prog i');
+        if (prog) {
+            if (progNode.className.indexOf(' hub-act--busy') < 0) progNode.className += ' hub-act--busy';
+            sub.textContent = progSub();
+            if (bar) bar.style.width = prog.pct + '%';
+        } else {
+            progNode.className = progNode.className.replace(' hub-act--busy', '');
+            sub.textContent = progNode.idleSub || '';
+            if (bar) bar.style.width = '0';
+        }
+    }
+
+    /* step(done, total, item) вызывается после каждого обработанного элемента */
+    function queue(items, worker, parallel, done, step) {
+        var i = 0, active = 0, finished = false, count = 0;
         function next() {
             if (finished) return;
             if (i >= items.length && active === 0) { finished = true; return done(); }
             while (active < parallel && i < items.length) {
-                (function (it) { active++; worker(it, function () { active--; next(); }); })(items[i++]);
+                (function (it) { active++; worker(it, function () { active--; count++; if (step) step(count, items.length, it); next(); }); })(items[i++]);
             }
         }
         next();
@@ -384,6 +413,8 @@
         var fresh = {};
 
         function stage1(cb) {
+            var bad = 0;
+            setProg('stores', 'Магазины', 0, stores.length, stores.map(function (s) { return s.name; }).join(', '));
             queue(stores, function (s, next) {
                 http(s.url, { timeout: 20000 }, function (text) {
                     var recs = [];
@@ -407,7 +438,11 @@
                     fresh[s.name] = recs; c.sources[s.name] = { ok: true, ts: Date.now(), count: recs.length };
                     next();
                 }, function (e) { c.sources[s.name] = { ok: false, ts: Date.now(), err: e && e.status ? 'HTTP ' + e.status : 'недоступен' }; next(); });
-            }, 3, cb);
+            }, 3, cb, function (n, t, s) {
+                var r = c.sources[s.name];
+                if (r && !r.ok) bad++;
+                setProg('stores', 'Магазины', n, t, s.name + (r && r.ok ? ' ✓ ' + r.count : ' ✕') + (bad ? ' · недоступно ' + bad : ''));
+            });
         }
 
         function stage2(cb) {   // GitHub discovery
@@ -416,6 +451,7 @@
             if (set.token) hd.Authorization = 'Bearer ' + set.token;
             var repos = {}, limited = false;
             var queries = GH_QUERIES.concat(set.query ? [set.query] : []);
+            setProg('search', 'Поиск в GitHub', 0, queries.length, queries[0]);
             queue(queries, function (q, next) {
                 if (limited) return next();
                 httpJSON('https://api.github.com/search/repositories?per_page=30&sort=updated&q=' + encodeURIComponent(q), { headers: hd, nofallback: true }, function (d) {
@@ -426,6 +462,7 @@
                 var names = Object.keys(repos).filter(function (n) { return c.gh.repos[n] !== repos[n].pushed_at; }).slice(0, opt.deep ? 40 : 12);
                 var found = [];
                 var known = {}; buildCatalog().forEach(function (p) { known[p.id] = 1; });
+                setProg('repos', 'Репозитории GitHub', 0, names.length, names.length ? names[0] : 'новых нет');
                 queue(names, function (n, next) {
                     var r = repos[n], br = r.default_branch || 'main';
                     httpJSON('https://data.jsdelivr.com/v1/package/gh/' + n + '@' + br + '/flat', {}, function (d) {
@@ -446,15 +483,20 @@
                             }, function () { n2(); });
                         }, 3, function () { c.gh.repos[n] = r.pushed_at; next(); });
                     }, function () { next(); });
-                }, 2, function () { fresh.github = (fresh.github || []).concat(found); cb(); });
+                }, 2, function () { fresh.github = (fresh.github || []).concat(found); cb(); }, function (k, t, n) {
+                    setProg('repos', 'Репозитории GitHub', k, t, n + ' · найдено плагинов ' + found.length);
+                });
+            }, function (k, t, q) {
+                setProg('search', 'Поиск в GitHub', k, t, limited ? 'лимит запросов GitHub исчерпан' : 'репозиториев ' + Object.keys(repos).length);
             });
         }
 
         function stage3(cb) {   // probe installed plugins: version + last-modified
             var inst = installedMap(), list = buildCatalog().filter(function (p) { return inst[p.id]; });
+            setProg('probe', 'Проверка установленных', 0, list.length, list.length ? '' : 'нет установленных');
             queue(list, function (p, next) {
                 http(p.url, { timeout: 12000 }, function (body, h) { c.probe[p.id] = parseScript(body, h); next(); }, function () { next(); });
-            }, 3, cb);
+            }, 3, cb, function (n, t, p) { setProg('probe', 'Проверка установленных', n, t, p.name); });
         }
 
         stage1(function () {
@@ -480,7 +522,7 @@
                         }
                     });
                     lset('lampa_hub_versions', vers);
-                    refreshing = false;
+                    refreshing = false; prog = null; syncProg();
                     var ok = 0, bad = 0; each(c.sources, function (s) { if (s.ok) ok++; else bad++; });
                     finish && finish(null, { total: after.length, nNew: nNew, nUpd: nUpd, ok: ok, bad: bad });
                 });
@@ -533,6 +575,10 @@
         '.hub-act__sub{font-size:.84em;color:#8D8D8D;line-height:1.4}' +
         '.hub-act--pending .hub-act__sub{color:#fff}' +
         '.hub-act--pending:not(.focus){background:rgba(76,175,80,.25)}' +
+        '.hub-prog{width:80%;height:.25em;margin-top:.6em;border-radius:.2em;background:rgba(255,255,255,.12);overflow:hidden;display:none}' +
+        '.hub-prog i{display:block;height:100%;width:0;background:#4caf50;transition:width .3s}' +
+        '.hub-act--busy .hub-prog{display:block}' +
+        '.hub-act--busy .hub-act__sub{color:#fff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}' +
         '.hub-page .extensions__block-title span{color:#8D8D8D;font-size:.8em;margin-left:.6em}';
 
     function injectCss() {
@@ -691,6 +737,7 @@
         c.appendChild(el('div', 'hub-act__sub', a.sub || ''));
         c.addEventListener('hover:enter', function () { a.run(); });
         if (a.id === 'reload') { reloadNode = c; if (a.pending) c.className += ' hub-act--pending'; }
+        if (a.id === 'refresh') { c.appendChild(el('div', 'hub-prog')).appendChild(el('i')); c.idleSub = a.sub || ''; progNode = c; syncProg(); }
         return c;
     }
 
@@ -761,8 +808,8 @@
 
     function catRows(all, ctx) {
         var g = {};
-        all.forEach(function (p) { (g[p.group || 'Разное'] = g[p.group || 'Разное'] || []).push(p); });
-        var names = Object.keys(g).sort(function (a, b) { return a === GH_GROUP ? 1 : b === GH_GROUP ? -1 : g[b].length - g[a].length; });
+        all.forEach(function (p) { if (p.group !== GH_GROUP) (g[p.group || 'Разное'] = g[p.group || 'Разное'] || []).push(p); }); /* GH_GROUP — отдельный ряд в planRows */
+        var names = Object.keys(g).sort(function (a, b) { return g[b].length - g[a].length; });
         return names.map(function (n) {
             var list = g[n].sort(byTrust);
             return { id: 'cat:' + n, cat: n, title: n, count: list.length, items: list, build: function (p) { return pluginCard(p, ctx); } };
@@ -771,7 +818,7 @@
 
     function planRows(state) {
         var s = settings(), c = cache(), inst = installedMap(), nw = newIdsMap();
-        var full = buildCatalog(), all = full.filter(function (p) { return !(s.hide_github && p.group === GH_GROUP); });
+        var full = buildCatalog(), all = full.filter(function (p) { return !(s.hide_github && p.found); });
         /* установлено через стандартный раздел «Расширения» (или CUB), а в каталоге хаба нет — всё равно показываем */
         var known = {}, seen = {};
         full.forEach(function (p) { known[p.id] = 1; (p.mirrors || []).forEach(function (u) { known[keyOf(u)] = 1; }); });
@@ -791,12 +838,14 @@
         var fresh = all.filter(function (p) { return p.updated && !p.found; }).sort(function (x, y) { return x.updated < y.updated ? 1 : -1; }).slice(0, 40);
         var hist = history().slice(0, 60);
         var popular = all.filter(function (p) { return p.popular && !p.found; });
+        /* всё найденное автопоиском — одним рядом; в своих категориях они тоже остаются (если не скрыты в настройках) */
+        var ghFound = full.filter(function (p) { return p.found; }).sort(byTrust);
         var cats = catRows(all, ctx);
 
         var actions = [
             { title: 'Поиск', sub: state.q ? 'сейчас: «' + state.q + '» — нажмите, чтобы изменить' : 'по названию, описанию, автору', run: function () { page.search(all); } },
             { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
-            { title: 'Обновить каталог', sub: 'магазины + автопоиск в GitHub · обновлён ' + when, run: function () { runRefresh(); } },
+            { id: 'refresh', title: 'Обновить каталог', sub: 'магазины + автопоиск в GitHub · обновлён ' + when, run: function () { runRefresh(); } },
             { title: 'Источники', sub: 'какие магазины доступны', run: function () { showSources(pageToggle); } },
             { title: 'Настройки', sub: 'автопоиск, обновление, свои магазины', run: function () { showSettings(function () { if (page) { page.rebuild(); } }); } }
         ];
@@ -813,6 +862,7 @@
         if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, items: fresh, build: plug });
         if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, items: hist, build: function (e) { return historyCard(e, ctx); } });
         if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, items: popular, build: plug });
+        if (ghFound.length) rows.push({ id: 'github', title: GH_GROUP, count: ghFound.length, items: ghFound, build: plug });
         cats.forEach(function (r) { rows.push(r); });
         return rows.filter(function (r) { return r.items.length || r.id === 'actions' || r.id === 'search'; });
     }
@@ -885,7 +935,7 @@
             P.clear();
             try { P.scroll.destroy(); } catch (e) { /* ignore */ }
             P.html.remove();
-            page = null; reloadNode = null;
+            page = null; reloadNode = null; progNode = null;
             $('body').removeClass('ambience--enable');
             Lampa.Controller.toggle(prev);
         };
@@ -1134,6 +1184,7 @@
     }
 
     function runRefresh() {
+        if (refreshing) return noty('Уже обновляется: ' + (progSub() || '…'));
         noty('Обновляю каталог…');
         refresh({ deep: true }, function (err, r) {
             if (err === 'busy') noty('Уже обновляется');
@@ -1172,7 +1223,7 @@
             if (e.name === 'main') { try { addFolder(e.body); } catch (x) { /* ignore */ } }
         });
         var s = settings(), c = cache();
-        if (s.auto && (!c.ts || Date.now() - c.ts > s.interval * 3600e3)) setTimeout(function () { refresh({}, function () { }); }, 15000);
+        if (s.auto && (!c.ts || Date.now() - c.ts > s.interval * 3600e3)) setTimeout(function () { refresh({}, function () { if (page) page.rebuild(); }); }, 15000);
     }
 
     window.lampa_hub = { version: HUB_VERSION, catalog: buildCatalog, refresh: refresh, history: history, open: showMain, key: keyOf };

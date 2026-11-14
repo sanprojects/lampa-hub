@@ -333,60 +333,176 @@ def probe_all(plugins):
 
 
 # ---------------------------------------------------------------- github discovery
+# Repository search: plugin repos that say so in topics / name / description.
 QUERIES = ['topic:lampa-plugin', 'topic:lampa-plugins', 'topic:lampa-tv', 'lampa plugin in:name,description fork:false']
+# Code search: files calling the Lampa plugin API, wherever they live. One query returns at most 1000 hits,
+# so queries above that are split by file size (bytes).
+CODE_QUERIES = ['"Lampa.Manifest"', '"Lampa.Plugin"',
+                '"Lampa.SettingsApi" size:<15000', '"Lampa.SettingsApi" size:15000..40000', '"Lampa.SettingsApi" size:>40000',
+                '"Lampa.Listener.follow" size:<6000', '"Lampa.Listener.follow" size:6000..20000',
+                '"Lampa.Listener.follow" size:20000..50000', '"Lampa.Listener.follow" size:>50000']
+CODE_PAGE_BUDGET = 60   # code search allows 10 requests / minute: 60 pages ~ 6.5 min
+FILES_PER_REPO = 40     # a plugin collection repo rarely has more; anything above is logged
+LAMPA_API = re.compile(r'Lampa\.(Plugin|Listener|Template|Settings|SettingsApi|Component|Manifest|Utils|Storage)')
+# A plugin is one classic script Lampa loads as is: ES module sources (import / export) are build inputs, not plugins.
+ES_MODULE = re.compile(r'^\s*(import\s[\w{*][^;\n]*\sfrom\s|import\s+["\']|export\s+(default|const|function|class|let|var|\{))', re.M)
+SKIP_REPOS = {'lampa-source'}  # Lampa itself: its sources call the same API but are not plugins
+_TOKEN = []
+
+
+def gh_token():
+    if not _TOKEN:
+        tok = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
+        if not tok:
+            try:
+                tok = subprocess.run(['gh', 'auth', 'token'], capture_output=True, text=True, timeout=10).stdout.strip() or None
+            except Exception:
+                tok = None
+        _TOKEN.append(tok)
+    return _TOKEN[0]
 
 
 def gh_api(path):
-    tok = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
-    if not tok:
-        try:
-            tok = subprocess.run(['gh', 'auth', 'token'], capture_output=True, text=True, timeout=10).stdout.strip() or None
-        except Exception:
-            tok = None
     hd = {'Accept': 'application/vnd.github+json'}
-    if tok:
-        hd['Authorization'] = 'Bearer ' + tok
+    if gh_token():
+        hd['Authorization'] = 'Bearer ' + gh_token()
     return json.loads(get('https://api.github.com' + path, 30, headers=hd)[2])
 
 
-def github_discover(known_keys, max_repos=60):
-    repos = {}
-    for q in QUERIES:
-        try:
-            d = gh_api('/search/repositories?per_page=50&sort=updated&q=' + urllib.parse.quote(q))
-        except Exception as e:
-            print('github search failed:', q, e, file=sys.stderr)
-            continue
-        for r in d.get('items', []):
-            if r.get('fork') or r.get('archived'):
-                continue
-            repos[r['full_name']] = r
-    out = []
-    for name, r in list(repos.items())[:max_repos]:
-        br = r.get('default_branch') or 'main'
-        try:
-            files = json.loads(get('https://data.jsdelivr.com/v1/package/gh/%s@%s/flat' % (name, br), 30)[2]).get('files', [])
-        except Exception:
-            continue
-        cands = [f for f in files if f['name'].endswith('.js') and not f['name'].endswith('.min.js')
-                 and 'node_modules' not in f['name'] and f['size'] < 800_000 and f['size'] > 400][:12]
-        for f in cands:
-            path = f['name'].lstrip('/')
-            url = ('https://%s.github.io/%s/%s' % (r['owner']['login'].lower(), r['name'], path)) if r.get('has_pages') \
-                else 'https://cdn.jsdelivr.net/gh/%s@%s/%s' % (name, br, path)
-            if key(url) in known_keys:
-                continue
+def gh_search(kind, q, pages, pause=0.0):
+    """All pages of one search query (at most 1000 hits). Returns (items, total_count, pages_used)."""
+    items, total, used = [], 0, 0
+    for page in range(1, 11):
+        if used >= pages:
+            break
+        if pause and used:
+            time.sleep(pause)
+        path = '/search/%s?per_page=100&page=%d&q=%s' % (kind, page, urllib.parse.quote(q))
+        for attempt in range(2):
             try:
-                body = get(url, 15, 200_000)[2].decode('utf-8', 'replace')
+                d = gh_api(path)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 429) and attempt == 0:  # secondary rate limit: wait it out once
+                    time.sleep(61)
+                    continue
+                print('github %s search failed: %s page %d: %s' % (kind, q, page, e), file=sys.stderr)
+                return items, total, used
+            except Exception as e:
+                print('github %s search failed: %s page %d: %s' % (kind, q, page, e), file=sys.stderr)
+                return items, total, used
+        used += 1
+        total = d.get('total_count', 0)
+        items += d.get('items', [])
+        if len(d.get('items', [])) < 100 or len(items) >= min(total, 1000):
+            break
+    return items, total, used
+
+
+def js_path_ok(path):
+    p = path.lower()
+    return p.endswith('.js') and not p.endswith('.min.js') and not re.search(
+        r'(^|/)(node_modules|test|tests|spec|__tests__|\.github|\.?archive|backup|bak|dump|raw|analysis|wwwroot)/', p)
+
+
+def github_discover(known_keys):
+    repos, want = {}, {}   # full_name -> repo meta;  full_name -> set of file paths (None = list the repo via jsDelivr)
+    for q in QUERIES:
+        items, total, _ = gh_search('repositories', q, 10)
+        print('github repos   %-55s total %4d  got %4d' % (q, total, len(items)))
+        for r in items:
+            if not (r.get('fork') or r.get('archived') or r['name'].lower() in SKIP_REPOS):
+                repos[r['full_name']] = r
+                want.setdefault(r['full_name'], None)
+    if gh_token():
+        budget = CODE_PAGE_BUDGET
+        for q in CODE_QUERIES:
+            if budget <= 0:
+                print('github code    %-55s skipped: page budget used up' % q)
+                continue
+            items, total, used = gh_search('code', q + ' language:JavaScript', budget, 6.5)
+            budget -= used
+            time.sleep(6.5)
+            print('github code    %-55s total %4d  got %4d%s' % (q, total, len(items), '  (capped at 1000)' if total > 1000 else ''))
+            for it in items:
+                r = it['repository']
+                if r.get('fork') or not js_path_ok(it['path']) or r['name'].lower() in SKIP_REPOS:
+                    continue
+                s = want.get(r['full_name'])
+                if s is None and r['full_name'] in want:
+                    continue  # already listed in full through jsDelivr
+                want.setdefault(r['full_name'], set()).add(it['path'])
+    else:
+        print('github code search skipped: no token')
+
+    def meta(name):  # code search hits carry a stripped repository object: fetch the full one
+        return repos.get(name) or gh_cached('/repos/' + name)
+
+    def files(name):
+        r = meta(name)
+        if r.get('_err') or r.get('fork') or r.get('archived'):
+            return name, r, [], 0
+        br = r.get('default_branch') or 'main'
+        if want[name] is None:
+            try:
+                fl = json.loads(get('https://data.jsdelivr.com/v1/package/gh/%s@%s/flat' % (name, br), 30)[2]).get('files', [])
+            except Exception:
+                return name, r, [], 0
+            paths = [f['name'].lstrip('/') for f in fl if js_path_ok(f['name']) and 400 < f['size'] < 800_000]
+        else:
+            paths = sorted(want[name])
+        return name, r, paths[:FILES_PER_REPO], max(0, len(paths) - FILES_PER_REPO)
+
+    with cf.ThreadPoolExecutor(16) as ex:
+        listed = list(ex.map(files, list(want)))
+    cands, dropped = [], []
+    for name, r, paths, extra in listed:
+        if extra:
+            dropped.append('%s +%d' % (name, extra))
+        for path in paths:
+            cands.append((name, r, path))
+    print('github repos %d, candidate files %d%s' % (len(want), len(cands), ('; over %d files per repo, dropped: %s' % (FILES_PER_REPO, ', '.join(dropped))) if dropped else ''))
+
+    def fetch(c):
+        name, r, path = c
+        br = r.get('default_branch') or 'main'
+        owner, rn = name.split('/')
+        cdn = jsd(name, br, urllib.parse.quote(path))
+        urls = [cdn]
+        if r.get('has_pages'):  # prefer GitHub Pages when the repo publishes; fall back to jsDelivr when the file is not served there
+            site = 'https://%s.github.io/' % owner.lower()
+            urls.insert(0, site + (urllib.parse.quote(path) if rn.lower() == owner.lower() + '.github.io' else rn + '/' + urllib.parse.quote(path)))
+        for u in urls:
+            if key(u) in known_keys or key(cdn) in known_keys:
+                return None
+            try:
+                body = get(u, 15, 400_000)[2].decode('utf-8', 'replace')
             except Exception:
                 continue
-            if not re.search(r'Lampa\.(Plugin|Listener|Template|Settings|SettingsApi|Component|Manifest|Utils|Storage)', body):
-                continue
-            out.append(dict(url=url, name=os.path.splitext(os.path.basename(path))[0], source='github',
-                            author='@' + r['owner']['login'], descr=r.get('description'), group='Найдено в GitHub',
-                            repo=name, stars=r.get('stargazers_count'), pushed=(r.get('pushed_at') or '')[:10],
-                            created=(r.get('created_at') or '')[:10], topics=r.get('topics') or None, found=True,
-                            license=(r.get('license') or {}).get('spdx_id'), homepage=r.get('html_url')))
+            return (u, body) if LAMPA_API.search(body) and not ES_MODULE.search(body) else None
+        return None
+
+    with cf.ThreadPoolExecutor(24) as ex:
+        got = list(ex.map(fetch, cands))
+    out, seen, nsame, nnot = [], {}, 0, 0
+    order = sorted(range(len(cands)), key=lambda i: -(cands[i][1].get('stargazers_count') or 0))  # identical copies: keep the most starred
+    for i in order:
+        if not got[i]:
+            nnot += 1
+            continue
+        url, body = got[i]
+        h = hash(norm_body(body))
+        if h in seen:
+            nsame += 1
+            continue
+        seen[h] = url
+        name, r, path = cands[i]
+        out.append(dict(url=url, name=os.path.splitext(os.path.basename(path))[0], source='github',
+                        author='@' + r['owner']['login'], descr=r.get('description'), group='Найдено в GitHub',
+                        repo=name, stars=r.get('stargazers_count'), pushed=(r.get('pushed_at') or '')[:10],
+                        created=(r.get('created_at') or '')[:10], topics=r.get('topics') or None, found=True,
+                        license=(r.get('license') or {}).get('spdx_id'), homepage=r.get('html_url')))
+    print('github found %d plugins; skipped: %d known / unreachable / not a Lampa plugin, %d identical copies' % (len(out), nnot, nsame))
     return out
 
 

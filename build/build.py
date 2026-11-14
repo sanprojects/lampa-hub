@@ -369,22 +369,33 @@ def gh_api(path):
     return json.loads(get('https://api.github.com' + path, 30, headers=hd)[2])
 
 
+_last_search = [0.0]
+
+
 def gh_search(kind, q, pages, pause=0.0):
     """All pages of one search query (at most 1000 hits). Returns (items, total_count, pages_used)."""
     items, total, used = [], 0, 0
     for page in range(1, 11):
         if used >= pages:
             break
-        if pause and used:
-            time.sleep(pause)
+        if pause:  # global spacing between search calls, also across queries
+            wait = _last_search[0] + pause - time.time()
+            if wait > 0:
+                time.sleep(wait)
         path = '/search/%s?per_page=100&page=%d&q=%s' % (kind, page, urllib.parse.quote(q))
-        for attempt in range(2):
+        for attempt in range(4):
             try:
+                _last_search[0] = time.time()
                 d = gh_api(path)
+                _last_search[0] = time.time()
                 break
             except urllib.error.HTTPError as e:
-                if e.code in (403, 429) and attempt == 0:  # secondary rate limit: wait it out once
-                    time.sleep(61)
+                if e.code in (403, 429) and attempt < 3:  # rate limit: wait it out, honour Retry-After
+                    try:
+                        ra = int(e.headers.get('Retry-After') or 0)
+                    except ValueError:
+                        ra = 0
+                    time.sleep(max(ra, 61) + 30 * attempt)
                     continue
                 print('github %s search failed: %s page %d: %s' % (kind, q, page, e), file=sys.stderr)
                 return items, total, used
@@ -420,7 +431,7 @@ def github_discover(known_keys):
             if budget <= 0:
                 print('github code    %-55s skipped: page budget used up' % q)
                 continue
-            items, total, used = gh_search('code', q + ' language:JavaScript', budget, 6.5)
+            items, total, used = gh_search('code', q + ' language:JavaScript', budget, 8.0)
             budget -= used
             time.sleep(6.5)
             print('github code    %-55s total %4d  got %4d%s' % (q, total, len(items), '  (capped at 1000)' if total > 1000 else ''))

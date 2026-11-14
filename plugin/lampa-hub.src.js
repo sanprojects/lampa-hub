@@ -1217,7 +1217,10 @@
         return true;
     }
 
+    var booted = false;
     function boot() {
+        if (booted) return;
+        booted = true;
         try { addFolder(); } catch (e) { /* the open listener below retries */ }
         Lampa.Settings.listener.follow('open', function (e) {
             if (e.name === 'main') { try { addFolder(e.body); } catch (x) { /* ignore */ } }
@@ -1228,6 +1231,17 @@
 
     window.lampa_hub = { version: HUB_VERSION, catalog: buildCatalog, refresh: refresh, history: history, open: showMain, key: keyOf };
 
-    if (window.appready) boot();
-    else Lampa.Listener.follow('app', function (e) { if (e.type === 'ready') boot(); });
+    /* The 'ready' event can be missed (the hub script is injected late, by the host app's own loader),
+       so besides the event also poll appready / Settings, and keep re-adding the folder for a minute. */
+    function ready() { return window.appready || (Lampa.Settings && Lampa.Settings.main && $('.settings-folder').length); }
+    if (ready()) boot();
+    else {
+        Lampa.Listener.follow('app', function (e) { if (e.type === 'ready') boot(); });
+        var waited = setInterval(function () { if (ready()) { clearInterval(waited); boot(); } }, 500);
+        setTimeout(function () { clearInterval(waited); }, 120000);
+    }
+    var tries = 0, keep = setInterval(function () {
+        if (++tries > 30) return clearInterval(keep);
+        try { if (booted) addFolder(); } catch (e) { /* ignore */ }
+    }, 2000);
 })();

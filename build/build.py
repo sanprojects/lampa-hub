@@ -370,6 +370,7 @@ def gh_api(path):
 
 
 _last_search = [0.0]
+SEARCH_DEADLINE = time.time() + 600  # all GitHub searches together get 10 minutes, then the build moves on with what it has
 
 
 def gh_search(kind, q, pages, pause=0.0):
@@ -377,6 +378,9 @@ def gh_search(kind, q, pages, pause=0.0):
     items, total, used = [], 0, 0
     for page in range(1, 11):
         if used >= pages:
+            break
+        if time.time() > SEARCH_DEADLINE:
+            print('github %s search skipped (time budget spent): %s' % (kind, q), file=sys.stderr)
             break
         if pause:  # global spacing between search calls, also across queries
             wait = _last_search[0] + pause - time.time()
@@ -390,7 +394,7 @@ def gh_search(kind, q, pages, pause=0.0):
                 _last_search[0] = time.time()
                 break
             except urllib.error.HTTPError as e:
-                if e.code in (403, 429) and attempt < 3:  # rate limit: wait it out, honour Retry-After
+                if e.code in (403, 429) and attempt < 3 and time.time() + 150 < SEARCH_DEADLINE:  # rate limit: wait it out, honour Retry-After
                     try:
                         ra = int(e.headers.get('Retry-After') or 0)
                     except ValueError:

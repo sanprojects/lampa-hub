@@ -727,6 +727,8 @@
         '.hub-card .extensions__item-name{overflow:hidden;text-overflow:ellipsis}' +
         '.hub-card .extensions__item-descr{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:3em;margin-top:.5em;opacity:.8}' +
         '.hub-card .extensions__item-body{position:relative}' +
+        '.hub-card .hub-shot{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s;border-radius:inherit}.hub-card .hub-shot.loaded{opacity:1}' +
+        '.hub-imagebox--shot .extensions__item-icon{display:none}' +
         '.hub-card .extensions__item-author{padding-right:6em}' +
         '.hub-card .extensions__item-footer{flex-wrap:wrap;margin-top:auto;padding-top:.6em;min-height:2.2em;align-items:center}' +
         '.hub-card .hub-meta{font-size:.78em;color:#8D8D8D;margin-top:.5em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
@@ -867,6 +869,14 @@
         /* images get their src only when Lampa reports the card on screen (Layer.visible -> 'visible', as its own
            extension cards do) or when it gets focus; hundreds of cards no longer fetch avatars / shots / favicons at once */
         var lazy = [];
+        /* the plugin's own picture (o.img, never the shared repo cover) fills the card's top area, the same size as the avatar box */
+        if (o.img) {
+            var shot = el('img', 'hub-shot');
+            shot.onload = function () { shot.className += ' loaded'; letter.style.display = 'none'; box.className += ' hub-imagebox--shot'; };
+            shot.onerror = function () { shot.style.display = 'none'; };
+            lazy.push([shot, o.img]);
+            box.appendChild(shot);
+        }
         if (o.avatar) {
             var img = el('img', 'extensions__item-icon');
             img.onload = function () { img.className += ' loaded'; letter.style.display = 'none'; };

@@ -1010,6 +1010,12 @@
         r.html = $('<div class="extensions__block layer--visible layer--render"><div class="extensions__block-head"><div class="extensions__block-title"></div></div><div class="extensions__block-body"></div></div>');
         var t = r.html.find('.extensions__block-title');
         t.text(def.title); if (def.count) t.append($('<span></span>').text(def.count));
+        /* «100 / 1635»: the focused card's place in a row that counts plugins (leading service cards, e.g. «Добавить по адресу», do not count) */
+        var cnt = t.find('span'), lead = typeof def.count === 'number' ? def.items.length - def.count : -1;
+        r.pos = function (k) {
+            if (!cnt.length || lead < 0) return;
+            cnt.text(k >= lead ? (k - lead + 1) + ' / ' + def.count : def.count);
+        };
         r.html.find('.extensions__block-body').append(r.scroll.render());
         r.scroll.onWheel = function (step) {
             if (!Lampa.Controller.own(r)) r.toggle();
@@ -1023,6 +1029,7 @@
                     node.addEventListener('hover:focus', function () {
                         r.last = node;
                         var prev = r.active; r.active = k;
+                        r.pos(k);
                         if (k > 0 || prev > k) r.scroll.update(node, true);
                         if (k >= r.shown - 4 && r.shown < def.items.length) r.more();
                         /* cards scrolled into view get their 'visible' (lazy images, status), as Lampa's own lines do on update */

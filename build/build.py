@@ -1451,6 +1451,16 @@ def letter_b(rx):
     """\b between a letter and a non-letter (so online_mod.js and torrent2 match): a \b before |, ) or the end closes a word."""
     return re.sub(r'\\b(?=[|)]|$)', lambda m: r'(?![^\W\d_])', rx).replace(r'\b', r'(?<![^\W\d_])')
 
+    # finer slices of what used to be one huge «Интерфейс» / «Инструменты» (833 + 397 plugins): first match wins, so these go before them
+    ('Рейтинги', r'\bratings?\b|\bрейтинг|imdb|kinopoisk|\bкинопоиск|\bkp\b|\brate\b'),
+    ('Трейлеры', r'\btrailers?\b|\bтрейлер'),
+    ('Субтитры и звук', r'subtitle|\bсубтитр|\bsubs\b|\baudio\b|\btracks?\b|\bаудио|\bозвуч|\bdub(?:bing)?\b|opensubs'),
+    ('Логотипы и постеры', r'\blogos?\b|\bлоготип|\bposters?\b|\bпостер|\bbackdrops?\b'),
+    ('Подборки', r'\bcollections?\b|\bподборк|\bstudios?\b|\bстуди|\bcategor\w*|\bкатегор|\bnetworks?\b'),
+    ('Темы и оформление', r'\bthemes?\b|\bтем[аы]\b|\bskins?\b|netflix|apple ?tv|\bcolou?rs?\b|\bцвет|\bstyles?\b|\bcss\b|\banimations?\b|\bанимац|\bbackgrounds?\b|\bфон|\bglass|\bоформлен|\bdesign\b|\bдизайн'),
+    ('Карточка фильма', r'cardify|\bcards?\b|\bкарточк|\bbuttons?\b|\bкнопк'),
+    ('Меню и настройки', r'\bmenu\b|\bменю|\bsettings?\b|\bнастройк|\bsidebar\b'),
+    ('Плеер', r'\bplayer\b|\bплеер|\btimecode|\bskip\b|\bintro\b|\bquality\b|\bкачеств|\bpreload'),
 
 CATS_RX = [(g, re.compile(letter_b(rx), re.I)) for g, rx in CATS]
 CSS_NOISE = re.compile(r'<style\b.*?</style>|[\w-]+\s*:\s*[^;{}\'"\n]*;|\bstyle\s*=|\.(?:style|css)\b|\bcss\s*\(|[\'"]<?style>?[\'"]'

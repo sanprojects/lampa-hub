@@ -870,7 +870,7 @@
         /* images get their src only when Lampa reports the card on screen (Layer.visible -> 'visible', as its own
            extension cards do) or when it gets focus; hundreds of cards no longer fetch avatars / shots / favicons at once */
         var lazy = [];
-        /* the plugin's own picture (o.img, never the shared repo cover) fills the card's top area, the same size as the avatar box */
+        /* the plugin's picture (its own, else the repo cover) fills the card's top area, the same size as the avatar box */
         if (o.img) {
             var shot = el('img', 'hub-shot');
             shot.onload = function () { shot.className += ' loaded'; letter.style.display = 'none'; box.className += ' hub-imagebox--shot'; };
@@ -991,7 +991,7 @@
     function pluginCard(p, ctx) {
         var d = cardDescr(p);
         var c = baseCard({ name: p.name, seed: p.id, author: authorOf(p), descr: d[0], dlabel: d[1], stars: p.stars, version: p.version, date: p.updated,
-            avatar: ownerOf(p), img: p.img, statusUrl: p.url, probe: p.probe, domain: p.domain, trusted: trustedOk(p), scan: p.scan, plug: p,
+            avatar: ownerOf(p), img: p.img || p.cover, statusUrl: p.url, probe: p.probe, domain: p.domain, trusted: trustedOk(p), scan: p.scan, plug: p,
             live: function () { return !!installedMap()[p.id]; } });
         decorate(c, p, installedMap()[p.id], ctx);
         (cards[p.id] = cards[p.id] || []).push({ node: c, p: p, ctx: ctx });

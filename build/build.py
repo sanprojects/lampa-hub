@@ -500,6 +500,8 @@ STALE_DAYS = 7
 CACHE_PREV, CACHE_NEW = {}, {}  # url -> entry: previous build's / this build's
 GH_PREV, GH_NEW = {}, {}        # GitHub API path -> {'e': ETag, 'd': slimmed JSON}
 PAIRS_PREV, PAIRS_NEW = {}, {}  # ai_key(recipient) + ai_key(donor) -> Jaccard of their shingles
+SRCH_PREV, SRCH_NEW = {}, {}    # code search page 'query|page' -> {'t': unix time, 'n': total_count, 'h': [[full_name, fork, path]]}
+SEARCH_TTL_DAYS = 14            # a cached code search page stands in for a page this build could not fetch, for this long
 _HITS = {}    # url -> (status, headers, body | None, previous entry) fetched by github_discover(), reused by probe()
 PROBED = {}   # plugin id -> url its probe (and its cache entry) used
 DERIVED = {}  # plugin id -> values derived from its body: memo of DERIVE, from the cache when the body was not downloaded
@@ -536,6 +538,15 @@ def _entry_ok(e):
             and isinstance(e.get('d', {}), dict) and (e.get('g') is None or (isinstance(e['g'], list) and len(e['g']) == 2)))
 
 
+def _srch_ok(k, v):
+    return (isinstance(v, dict) and isinstance(v.get('t'), int) and isinstance(v.get('n'), int) and isinstance(v.get('h'), list)
+            and all(isinstance(h, list) and len(h) == 3 and isinstance(h[0], str) and isinstance(h[2], str) for h in v['h']))
+
+
+def srch_fresh(v):
+    return time.time() - v['t'] < SEARCH_TTL_DAYS * 86400
+
+
 def load_cache(src):
     """Previous build's cache from a path or URL. Missing / corrupt / other version -> full build (empty cache), never a failure."""
     CACHE_LOAD.clear()
@@ -555,6 +566,9 @@ def load_cache(src):
         else:
             print('probe cache: gh_slim() changed since it was written, GitHub API answers are downloaded again')
         CACHE_LOAD['gh'] = len(GH_PREV)
+        srch = d.get('search') or {}
+        SRCH_PREV.update({k: v for k, v in srch.items() if _srch_ok(k, v)} if isinstance(srch, dict) else {})
+        CACHE_LOAD['search'] = len(SRCH_PREV)
         if d.get('logic') != logic_key():
             CACHE_LOAD['status'] = 'logic'
             print('probe cache: build.py changed since it was written, every plugin is downloaded again')
@@ -580,7 +594,11 @@ def save_cache(path, keep_probes=False, keep_gh=False):
             probes[u] = dict(probes[u], d={k: v for k, v in DERIVED[pid].items() if not k.startswith('_')})
     gh = dict(GH_PREV) if keep_gh else {}
     gh.update(GH_NEW)
-    out = dict(v=CACHE_V, logic=logic_key(), gh_v=gh_schema_key(), generated_at=NOW_TS, probes=probes, pairs=PAIRS_NEW, gh=gh)
+    # search pages are always merged: one build refreshes only some of them (the stalest first, see github_discover())
+    queries = {q + '|' for q in CODE_QUERIES}
+    srch = {k: v for k, v in dict(SRCH_PREV, **SRCH_NEW).items() if srch_fresh(v) and k.rsplit('|', 1)[0] + '|' in queries}
+    out = dict(v=CACHE_V, logic=logic_key(), gh_v=gh_schema_key(), generated_at=NOW_TS, probes=probes, pairs=PAIRS_NEW, gh=gh,
+               search=srch)
     data = json.dumps(out, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
     with open(path, 'wb') as f:
         f.write(data)
@@ -859,6 +877,102 @@ def js_path_ok(path):
         r'(^|/)(node_modules|test|tests|spec|__tests__|\.github|\.?archive|backup|bak|dump|raw|analysis|wwwroot)/', p)
 
 
+def code_pages(n):
+    """Pages one code query has: total_count hits, 100 per page, at most 10 pages (1000 hits)."""
+    return max(1, min(10, (min(n, 1000) + 99) // 100))
+
+
+def code_search(want, fetch=True):
+    """Code search hits into want, page by page, with the pages kept in the probe cache (SRCH_*).
+
+    GitHub throttles code search for the Actions token after a few pages (HTTP 429), so each build fetches
+    what it can, the stalest pages first, and stops at the first 429 instead of waiting it out. A page this
+    build did not fetch is taken from the cache while it is younger than SEARCH_TTL_DAYS; only a page with
+    neither counts as a gap (and makes carry_over() keep last build's GitHub plugins)."""
+    def ts(q, pg):
+        v = SRCH_PREV.get('%s|%d' % (q, pg))
+        return v['t'] if v else 0
+
+    def npages(q):
+        v = SRCH_NEW.get(q + '|1') or SRCH_PREV.get(q + '|1')
+        return code_pages(v['n']) if v else 1
+
+    def order(t):  # never fetched first, page 1 of every query before deeper pages (so no query waits on another), then stalest
+        return ts(*t), t[1] != 1
+
+    todo = sorted(((q, pg) for q in CODE_QUERIES for pg in range(1, npages(q) + 1)), key=order)
+    budget, stop = CODE_PAGE_BUDGET, None
+    while fetch and todo and stop is None:
+        q, pg = todo.pop(0)
+        if budget <= 0:
+            stop = 'page budget used up'
+            break
+        if time.time() > SEARCH_DEADLINE:
+            stop = 'time budget spent'
+            break
+        wait = _last_search[0] + 8.0 - time.time()  # code search allows 10 requests / minute
+        if wait > 0:
+            time.sleep(wait)
+        path = '/search/code?per_page=100&page=%d&q=%s' % (pg, urllib.parse.quote(q + ' language:JavaScript'))
+        budget -= 1
+        try:
+            _last_search[0] = time.time()
+            d = gh_api(path)
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 429):
+                stop = 'rate limited (HTTP %d) at %r page %d' % (e.code, q, pg)
+            else:
+                print('github code search failed: %s page %d: %s' % (q, pg, e), file=sys.stderr)
+            continue
+        except Exception as e:
+            print('github code search failed: %s page %d: %s' % (q, pg, e), file=sys.stderr)
+            continue
+        finally:
+            _last_search[0] = time.time()
+        n = d.get('total_count', 0)
+        SRCH_NEW['%s|%d' % (q, pg)] = {'t': int(time.time()), 'n': n, 'h': [
+            [it['repository']['full_name'], 1 if it['repository'].get('fork') else 0, it['path']] for it in d.get('items', [])]}
+        if pg == 1:  # the query grew: its new pages join the never-fetched ones; shrank: drop the pages it no longer has
+            have = {p for qq, p in todo if qq == q}
+            todo = [t for t in todo if t[0] != q or t[1] <= code_pages(n)]
+            todo = sorted(todo + [(q, p) for p in range(2, code_pages(n) + 1) if p not in have and '%s|%d' % (q, p) not in SRCH_NEW],
+                          key=order)
+    if stop:
+        print('github code search stopped: %s; %d pages left to cached results' % (stop, len(todo)))
+    fresh = cached = 0
+    for q in CODE_QUERIES:
+        hits, missing, total = [], [], None
+        for pg in range(1, npages(q) + 1):
+            k = '%s|%d' % (q, pg)
+            v = SRCH_NEW.get(k)
+            if v:
+                fresh += 1
+            else:
+                v = SRCH_PREV.get(k)
+                if v and srch_fresh(v):
+                    cached += 1
+                else:
+                    missing.append(pg)
+                    continue
+            total = v['n'] if total is None else total
+            hits += v['h']
+        if missing:
+            SEARCH_GAPS.append('code %r: pages %s neither fetched nor cached' % (q, ','.join(map(str, missing))))
+        print('github code    %-55s total %4s  got %4d%s' % (q, total if total is not None else '?', len(hits),
+                                                         '  (missing pages %s)' % missing if missing else ''))
+        for full, fork, path in hits:
+            if fork or not js_path_ok(path) or full.split('/')[-1].lower() in SKIP_REPOS or full.lower() == HUB_REPO:
+                continue
+            if full in want and want[full] is None:
+                continue  # already listed in full through jsDelivr
+            want.setdefault(full, set()).add(path)
+    SEARCH_STATS.update(fresh=fresh, cached=cached, stopped=stop)
+    print('github code search: %d pages fetched, %d from cache' % (fresh, cached))
+
+
+SEARCH_STATS = {}
+
+
 def github_discover(known_keys):
     repos, want = {}, {}   # full_name -> repo meta;  full_name -> set of file paths (None = list the repo via jsDelivr)
     for q in QUERIES:
@@ -869,30 +983,10 @@ def github_discover(known_keys):
                 repos[r['full_name']] = r
                 want.setdefault(r['full_name'], None)
     if gh_token():
-        budget = CODE_PAGE_BUDGET
-        # Rate limits cut the run short at the same place every time; rotating the start (twice a day, like
-        # the schedule) gives every query its turn first, and carry_over() keeps what the others found before.
-        k = int(time.time() // 43200) % len(CODE_QUERIES)
-        for q in CODE_QUERIES[k:] + CODE_QUERIES[:k]:
-            if budget <= 0:
-                print('github code    %-55s skipped: page budget used up' % q)
-                SEARCH_GAPS.append('code %r: page budget used up' % q)
-                continue
-            items, total, used = gh_search('code', q + ' language:JavaScript', budget, 8.0)
-            budget -= used
-            time.sleep(6.5)
-            print('github code    %-55s total %4d  got %4d%s' % (q, total, len(items), '  (capped at 1000)' if total > 1000 else ''))
-            for it in items:
-                r = it['repository']
-                if r.get('fork') or not js_path_ok(it['path']) or r['name'].lower() in SKIP_REPOS or r['full_name'].lower() == HUB_REPO:
-                    continue
-                s = want.get(r['full_name'])
-                if s is None and r['full_name'] in want:
-                    continue  # already listed in full through jsDelivr
-                want.setdefault(r['full_name'], set()).add(it['path'])
+        code_search(want)
     else:
         print('github code search skipped: no token')
-        SEARCH_GAPS.append('code search: no token')
+        code_search(want, fetch=False)
 
     def meta(name):  # code search hits carry a stripped repository object: fetch the full one
         return repos.get(name) or gh_cached('/repos/' + name)
@@ -2229,7 +2323,7 @@ def build_report(catalog, carried=0):
     return dict(generated_at=catalog.get('generated_at'), hub_version=catalog.get('hub_version'), total=len(ps),
                 by_source=dict(sorted(by_source.items())),
                 alive=sum(1 for p in ps if (p.get('probe') or {}).get('http') == 200),
-                search_gaps=list(SEARCH_GAPS), carried=carried,
+                search_gaps=list(SEARCH_GAPS), code_search=dict(SEARCH_STATS), carried=carried,
                 ai_descr=dict(hits=sum(1 for p in ps if p.get('adescr')),
                               miss=sum(1 for p in ps if not p.get('descr') and not p.get('adescr'))),
                 scan=scan, probe=dict(PROBE_STATS, gh_304=GH_STATS['304'], gh_200=GH_STATS['200'], cache_load=dict(CACHE_LOAD),

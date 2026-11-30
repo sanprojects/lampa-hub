@@ -50,6 +50,6 @@ for with_ph in (True, False):
 pub = build.publish(cat)
 assert sum(1 for p in pub['plugins'] if 'id' not in p) == derivable
 rep = build.build_report(cat, 3)
-assert set(rep) == {'generated_at', 'hub_version', 'total', 'by_source', 'alive', 'search_gaps', 'carried', 'ai_descr', 'scan', 'probe'}
+assert set(rep) == {'generated_at', 'hub_version', 'total', 'by_source', 'alive', 'search_gaps', 'code_search', 'carried', 'ai_descr', 'scan', 'probe'}
 print('build-report:', json.dumps(rep, ensure_ascii=False))
 print('OK')

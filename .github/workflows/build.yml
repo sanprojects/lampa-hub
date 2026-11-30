@@ -31,9 +31,9 @@ jobs:
           python-version: '3.12'
       - name: Build catalog and plugin
         env:
-          # TODO: the job token hits the code-search rate limit (HTTP 429) and search gaps are carried over from the
-          # published catalog. A fine-grained PAT (public repositories, read-only) or a GitHub App token stored as a
-          # repository secret and passed here instead would raise the limit; not wired up yet, the build works without it.
+          # The job token hits the code-search rate limit (HTTP 429) after a few pages: each build fetches the stalest
+          # pages until the first 429 and takes the rest from probe-cache.json (pages younger than 14 days), so the
+          # full result builds up over several runs. A PAT secret here would fetch every page each run; not needed.
           # TODO (desc-2): adescr is read from build/ai_descr.json ({sha256(body)[:12]: {"d", "m"}}), filled by an offline run.
           # A personal LLM key as secret AI_DESCR_KEY could fill the misses here; before any script text is sent, mask
           # tokens / keys / URLs with credentials in it. Not implemented: no call is made and no secret is required.

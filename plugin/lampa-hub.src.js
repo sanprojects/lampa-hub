@@ -1352,9 +1352,71 @@
         var own = p.repo.split('/')[0];
         return block('GitHub', [kv('Репозиторий', p.repo), kv('Звёзды', p.stars != null ? '★ ' + p.stars : ''), kv('Форки', p.forks), kv('Лицензия', p.license),
             p.archived ? el('div', 'hub-rd__l hub-flag--warn', '! Репозиторий в архиве — не поддерживается') : null,
-            kv('Открытых issues', p.issues), kv('Автор', own + (p.owner_type ? ' (' + (p.owner_type === 'Organization' ? 'организация' : 'пользователь') + ')' : '')),
+            issuesRow(p), kv('Автор', own + (p.owner_type ? ' (' + (p.owner_type === 'Organization' ? 'организация' : 'пользователь') + ')' : '')),
             kv('Подписчиков у автора', p.owner_followers), kv('Репозиториев у автора', p.owner_repos), kv('Аккаунт создан', ageOf(p.owner_created)),
             kv('Репозиторий создан', ageOf(p.created)), kv('Последний коммит', p.pushed), kv('Ссылка', p.homepage)]);
+    }
+
+    /* extra detail rows, all computed on the device from catalog fields (no extra requests except «Что нового») */
+    function daysSince(d) { var t = d && new Date(d).getTime(); return t ? Math.max(0, Math.floor((Date.now() - t) / 864e5)) : null; }
+    function freshRow(p) {
+        var d = p.pushed || p.updated || (p.probe || {}).updated, n = daysSince(d);
+        if (n == null) return null;
+        var when = n < 1 ? 'сегодня' : n + ' дн. назад', cls = n <= 180 ? 'ok' : n <= 730 ? 'warn' : 'risk',
+            lab = n <= 180 ? '✔ Живой проект' : n <= 730 ? 'Давно не обновлялся' : '! Похоже, заброшен';
+        return el('div', 'hub-rd__l hub-flag--' + cls, lab + ': обновлялся ' + when + ' (' + d + ')');
+    }
+    function issuesRow(p) {
+        if (p.issues == null || !p.stars && !p.created) return null;
+        var yrs = Math.max(1, (Date.now() - new Date(p.created || Date.now()).getTime()) / 31557600000), per = p.stars ? Math.round(p.issues * 100 / p.stars) : null;
+        var t = p.issues + ' откр. issues' + (p.stars ? ' на ' + p.stars + ' ★ (' + per + ' на 100 ★)' : '') + (p.created ? ', репозиторию ' + (yrs < 1.5 ? 'около года' : Math.floor(yrs) + ' л.') : '');
+        return el('div', 'hub-rd__l' + (p.issues >= 10 && p.stars != null && p.issues * 2 > p.stars ? ' hub-flag--warn' : ''), 'Issues: ' + t);
+    }
+    function compatRow(p) {
+        var txt = [p.topics && p.topics.join(' '), p.descr, p.about].join(' '), out = [];
+        if (/webos|lg ?tv/i.test(txt)) out.push('webOS (LG)');
+        if (/tizen|samsung/i.test(txt)) out.push('Tizen (Samsung)');
+        if (/android ?tv|androidtv|apple ?tv|tvos|google ?tv|\bandroid\b/i.test(txt)) out.push('Android / TV-приставки');
+        if (/\bios\b|iphone/i.test(txt)) out.push('iOS');
+        return out.length ? kv('Платформы (по описанию)', out.join(', ')) : null;
+    }
+    function samePlugin(x, ref) { return x.id === ref || x.url === ref || (x.mirrors || []).indexOf(ref) >= 0; }
+    /* a row that opens another plugin's window */
+    function linkRow(label, x, back) {
+        var r = el('div', 'hub-rd__l selector'); r.appendChild(el('span', 'hub-rd__k', label === '•' ? '• ' : label + ': ')); r.appendChild(document.createTextNode(x.name + (x.dup ? ' (' + String(x.url).split('/').pop() + ')' : '') + (x.stars != null ? ' · ★ ' + x.stars : '')));
+        $(r).on('hover:enter', function () { Lampa.Modal.close(); setTimeout(function () { showDetail(x, back); }, 30); });
+        return r;
+    }
+    function relatedRows(p, back) {
+        var all = buildCatalog(), rows = [], seen = {}, a = (p.author || '').toLowerCase();
+        seen[p.id] = 1;
+        (p.descr_from ? all.filter(function (x) { return x.id === p.descr_from; }) : []).concat((p.mirrors || []).map(function (m) { return all.filter(function (x) { return x.id !== p.id && samePlugin(x, m); })[0]; }))
+            .forEach(function (x) { if (x && !seen[x.id]) { seen[x.id] = 1; rows.push(linkRow(x.id === p.descr_from ? 'Оригинал' : 'Копия / зеркало', x, back)); } });
+        if (a) {
+            var mine = all.filter(function (x) { return x.author && x.author.toLowerCase() === a && !seen[x.id]; })
+                .sort(function (x, y) { return (y.stars || 0) - (x.stars || 0); });
+            if (mine.length) {
+                var cnt = {}; mine.forEach(function (x) { cnt[x.name] = (cnt[x.name] || 0) + 1; });
+                mine.forEach(function (x) { x.dup = cnt[x.name] > 1; });
+                rows.push(el('div', 'hub-rd__l', 'Другие плагины автора (' + mine.length + '):'));
+                mine.slice(0, 8).forEach(function (x) { rows.push(linkRow('•', x, back)); });
+                if (mine.length > 8) rows.push(el('div', 'hub-rd__l hub-rd__note', 'и ещё ' + (mine.length - 8)));
+            }
+        }
+        return rows;
+    }
+    /* «Что нового»: last commits from GitHub (one request, unauthenticated, cached for the session; a rate limit just hides the block) */
+    var NEWS = {};
+    function loadNews(p, done) {
+        if (!p.repo) return done(null);
+        if (NEWS[p.repo] !== undefined) return done(NEWS[p.repo]);
+        httpJSON('https://api.github.com/repos/' + p.repo + '/commits?per_page=5', { nofallback: true, timeout: 8000 }, function (j) {
+            NEWS[p.repo] = (j instanceof Array ? j : []).map(function (c) {
+                var m = c && c.commit || {};
+                return ((m.author && m.author.date || '').slice(0, 10)) + ' — ' + String(m.message || '').split('\n')[0].slice(0, 120);
+            }).filter(function (x) { return x.length > 14; });
+            done(NEWS[p.repo]);
+        }, function () { NEWS[p.repo] = null; done(null); });
     }
 
     /* README: разбор Markdown в DOM только через createElement/textContent — без HTML, ссылок, картинок и скриптов */
@@ -1550,6 +1612,13 @@
             twin = el('div', 'hub-rd__l hub-rd__note', 'Описание с оригинала' + (dn ? ': ' + dn : ''));
         }
         if (!p.descr && p.adescr) auto = textNode(p.adescr, 'автоописание');
+        var nslot = $('<div class="hub-nslot"></div>');
+        function news() {
+            loadNews(p, function (list) {
+                if (!list || !list.length || !document.body.contains(html[0])) return;
+                nslot.empty().append(block('Что нового (последние коммиты)', list)); late(nslot);
+            });
+        }
         [
             block('Описание', [own, twin, auto, p.about && p.about !== p.descr && textNode(p.about)].concat(hintRows(p))),
             lslot,
@@ -1557,8 +1626,11 @@
                 kv('На lampaguide', p.status), kv('Страница', p.page)]),
             scanBlock(p),
             gslot,
-            block('Состояние', [kv('Версия', p.version), kv('Обновлён', p.updated), kv('Автор', p.author), kv('Категория', p.group),
+            block('Связанные плагины', relatedRows(p, back)),
+            nslot,
+            block('Состояние', [freshRow(p), kv('Версия', p.version), kv('Обновлён', p.updated), kv('Автор', p.author), kv('Категория', p.group),
                 kv('Теги GitHub', (p.topics || []).map(function (t) { return '#' + t; }).join(' ')),
+                compatRow(p),
                 kv('Установка', inst ? (inst.status ? 'установлен, включён' : 'установлен, выключен') + ' (' + where + ')' : 'не установлен'),
                 stRow, kv('Размер', pr.size ? Math.round(pr.size / 1024) + ' КБ' : ''),
                 kv('Другие названия', (p.alt_names || []).join(', ')), kv('Проверен в сборке', pr.checked)]),
@@ -1599,6 +1671,7 @@
         readme();
         Lampa.Modal.open({ title: p.name, html: html, size: p.rd ? 'large' : 'medium', onBack: function () { Lampa.Modal.close(); setTimeout(function () { back && back(); }, 30); } });
         opened = true;
+        news();
         if (!hasDet) withDetails(function () {
             /* no entry or the window is already closed: it stays without those rows */
             if (!applyDetails(p) || !document.body.contains(html[0])) return;

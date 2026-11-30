@@ -1075,7 +1075,16 @@
     function riskRank(p) { var v = p.scan && p.scan.v; return v === 'risk' ? 2 : v === 'warn' ? 1 : 0; }
     function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
     /* a card with some text about what the plugin does sorts above an undescribed one */
-    function described(p) { return p.descr || p.adescr || p.about ? 1 : 0; }
+    /* «нормальное» описание: не пустое, не ссылка, не «Lampa plugin» / «Плагин для Lampa», не кракозябры, не обрывок из пары слов */
+    function goodText(t) {
+        t = String(t || '').replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (t.length < 20 || t.split(' ').length < 3) return false;
+        if (/^(?:the |a )?(?:lampa|лампа)?\W*(?:plugin|plug-in|плагин|плаг)(?: (?:for|для) (?:lampa|лампы|лампа))?\W*$/i.test(t)) return false;
+        if ((t.match(/[ЃЌЏђѓѕќџґєљњћ]/g) || []).length > 1) return false;
+        return true;
+    }
+    /* what a card shows beyond the shared avatar: its own picture and a real description, one point each */
+    function described(p) { return (p.img || p.cover ? 1 : 0) + (goodText(p.descr) || goodText(p.adescr) || goodText(p.about) ? 1 : 0); }
     /* a probed url that did not answer 200 sorts last, trusted or not (same as the build's sort_key) */
     function dead(p) { return p.probe && p.probe.http !== 200 ? 1 : 0; }
     function byTrust(x, y) {

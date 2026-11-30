@@ -761,16 +761,45 @@
         '.hub-state .extensions__item-check,.hub-state .extensions__item-error{margin-right:.5em;flex-shrink:0}' +
         '.hub-state .extensions__item-code{margin-right:.5em;font-size:.78em;white-space:nowrap}' +
         '.hub-state .extensions__item-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-        '.hub-act{flex-direction:column;text-align:center}' +
-        '.hub-act__title{font-size:1.2em;margin-bottom:.4em}' +
-        '.hub-act__sub{font-size:.84em;color:#8D8D8D;line-height:1.4}' +
-        '.hub-act--pending .hub-act__sub{color:#fff}' +
-        '.hub-act--pending:not(.focus){background:rgba(76,175,80,.25)}' +
-        '.hub-prog{width:80%;height:.25em;margin-top:.6em;border-radius:.2em;background:rgba(255,255,255,.12);overflow:hidden;display:none}' +
+        '.hub-wrap{display:flex;flex:1;min-height:0}' +
+        '.hub-side{width:19em;flex-shrink:0;display:flex;flex-direction:column;box-sizing:border-box;padding:1.5em 0 0 1.2em}' +
+        '.hub-side__head{position:relative;padding:0 1.2em 1em 1.1em}' +
+        '.hub-side__head .head-backward{position:absolute;left:0;top:0;margin:0;padding:0}.hub-side__head .head-backward__title{display:none}' +
+        'body.mouse--controll .hub-side__head,body.true--mobile .hub-side__head{padding-left:4em}' +
+        '.hub-side__title{font-size:1.5em;font-weight:700;line-height:1.2}' +
+        '.hub-side__sub{color:#8D8D8D;font-size:.84em;margin-top:.3em}' +
+        '.hub-side__body{flex:1;min-height:0;position:relative}' +
+        '.hub-main{flex:1;min-width:0;display:flex;flex-direction:column;box-sizing:border-box;padding:1.5em 1.2em 0 1.2em}' +
+        '.hub-main__head{display:flex;align-items:baseline;justify-content:space-between;padding:0 .6em .9em}' +
+        '.hub-main__title{font-size:2em;font-weight:700;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+        '.hub-main__pos{font-size:1.35em;color:#8D8D8D;white-space:nowrap;margin-left:1em;font-variant-numeric:tabular-nums}.hub-main__pos b{color:#fff;font-weight:600}' +
+        '.hub-main__body{flex:1;min-height:0;position:relative}' +
+        '.hub-side__body .scroll,.hub-main__body .scroll{height:100%}' +
+        '.hub-mi{display:flex;align-items:center;justify-content:space-between;padding:.75em 1.1em;border-radius:1em;color:#fff;margin-right:.8em}' +
+        '.hub-mi+.hub-mi{margin-top:.1em}' +
+        '.hub-mi__t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+        '.hub-mi__n{color:#8D8D8D;font-size:.84em;margin-left:.8em;flex-shrink:0;font-variant-numeric:tabular-nums}' +
+        '.hub-mi--on:not(.focus){background:rgba(255,255,255,.12)}' +
+        '.hub-mi.focus,.hub-mi.hover{background:#fff;color:#000}.hub-mi.focus .hub-mi__n,.hub-mi.hover .hub-mi__n{color:rgba(0,0,0,.55)}' +
+        '.hub-mi--act{flex-direction:column;align-items:flex-start;justify-content:center}' +
+        '.hub-act__sub{display:none;font-size:.8em;color:#8D8D8D;line-height:1.35;margin-top:.15em}' +
+        '.hub-act--show .hub-act__sub,.hub-act--pending .hub-act__sub,.hub-act--busy .hub-act__sub{display:block}' +
+        '.hub-mi.focus .hub-act__sub{color:rgba(0,0,0,.6)}' +
+        '.hub-act--pending:not(.focus){background:rgba(76,175,80,.25)}.hub-act--pending:not(.focus) .hub-act__sub{color:#fff}' +
+        '.hub-prog{width:100%;height:.25em;margin-top:.5em;border-radius:.2em;background:rgba(255,255,255,.12);overflow:hidden;display:none}' +
         '.hub-prog i{display:block;height:100%;width:0;background:#4caf50;transition:width .3s}' +
         '.hub-act--busy .hub-prog{display:block}' +
         '.hub-act--busy .hub-act__sub{color:#fff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}' +
-        '.hub-page .extensions__block-title span{color:#8D8D8D;font-size:.8em;margin-left:.6em}' +
+        '.hub-sep{height:1px;background:rgba(255,255,255,.1);margin:.7em 1.1em .7em 1.1em}' +
+        '.hub-grid{display:flex;flex-wrap:wrap;padding:.6em .6em 2em}' +
+        '.hub-grid>.hub-card,.hub-grid>.hub-tile{width:calc(25% - 1.1em);margin:0 1.1em 1.1em 0}' +
+        '@supports (display:grid){.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17em,1fr));gap:1.1em}.hub-grid>.hub-card,.hub-grid>.hub-tile{width:auto;margin:0}}' +
+        '.hub-grid .hub-card{min-height:11em}.hub-grid .hub-card .hub-url{display:none}' +
+        '.hub-tile{flex-direction:column;text-align:center;min-height:11em}' +
+        '.hub-tile__title{font-size:1.2em;margin-bottom:.4em}.hub-tile__sub{font-size:.84em;color:#8D8D8D;line-height:1.4}' +
+        '.hub-empty{grid-column:1/-1;width:100%;padding:2em 1em;color:#8D8D8D;line-height:1.5;max-width:28em}' +
+        '.hub-sentinel{height:1px}' +
+        '@media (max-width:640px){.hub-side{width:12em}.hub-main__title{font-size:1.4em}.hub-grid>.hub-card,.hub-grid>.hub-tile{width:calc(100% - 1.1em)}}' +
         '.hub-dlabel{color:#8D8D8D;font-size:.85em;margin-right:.5em}' +
         '.hub-pic{display:block;max-width:100%;max-height:14em;margin:.4em 0 .6em;border-radius:.4em}' +
         '.hub-pic--own{width:100%;height:auto;max-height:60vh;object-fit:contain;background:rgba(0,0,0,.25)}' +
@@ -988,8 +1017,9 @@
         return c;
     }
 
+    /* menu entry of an action; childNodes[0]/[1] are the title and the sub text (reload / refresh progress keep them up to date) */
     function actionCard(a) {
-        var c = el('div', 'extensions__block-add hub-act selector layer--visible layer--render');
+        var c = el('div', 'hub-mi hub-mi--act hub-act selector layer--visible layer--render' + (a.show ? ' hub-act--show' : ''));
         c.appendChild(el('div', 'hub-act__title', a.title));
         c.appendChild(el('div', 'hub-act__sub', a.sub || ''));
         c.addEventListener('hover:enter', function () { a.run(); });
@@ -997,75 +1027,18 @@
         if (a.id === 'refresh') { c.appendChild(el('div', 'hub-prog')).appendChild(el('i')); c.idleSub = a.sub || ''; progNode = c; syncProg(); }
         return c;
     }
+    /* a tile among the cards of the grid («Сбросить поиск») */
+    function tileCard(a) {
+        var c = el('div', 'extensions__block-add hub-tile selector layer--visible layer--render');
+        c.appendChild(el('div', 'hub-tile__title', a.title));
+        c.appendChild(el('div', 'hub-tile__sub', a.sub || ''));
+        c.addEventListener('hover:enter', function () { a.run(); });
+        return c;
+    }
 
     var page = null, lastPos = null;   /* lastPos: row id and card index the hub was closed on */
 
     function pageToggle() { if (page) page.toggle(); }
-
-    /* one horizontal row of cards; cards are appended lazily in batches, and a row far below gets its first batch
-       only when navigation comes near it (r.ensure), so a rebuild does not create every row's cards at once */
-    function makeRow(def, idx, eager) {
-        var r = { def: def, els: [], shown: 0, active: 0, last: null };
-        r.scroll = new Lampa.Scroll({ horizontal: true, step: window.innerWidth / 4 });
-        r.html = $('<div class="extensions__block layer--visible layer--render"><div class="extensions__block-head"><div class="extensions__block-title"></div></div><div class="extensions__block-body"></div></div>');
-        var t = r.html.find('.extensions__block-title');
-        t.text(def.title); if (def.count) t.append($('<span></span>').text(def.count));
-        /* «100 / 1635»: the focused card's place in a row that counts plugins (leading service cards, e.g. «Добавить по адресу», do not count) */
-        var cnt = t.find('span'), lead = typeof def.count === 'number' ? def.items.length - def.count : -1;
-        r.pos = function (k) {
-            if (!cnt.length || lead < 0) return;
-            cnt.text(k >= lead ? (k - lead + 1) + ' / ' + def.count : def.count);
-        };
-        r.html.find('.extensions__block-body').append(r.scroll.render());
-        r.scroll.onWheel = function (step) {
-            if (!Lampa.Controller.own(r)) r.toggle();
-            Lampa.Controller.enabled().controller[step > 0 ? 'right' : 'left']();
-        };
-        r.more = function (n) {
-            var end = Math.min(def.items.length, r.shown + (n || 14));
-            for (; r.shown < end; r.shown++) {
-                (function (item, k) {
-                    var node = def.build(item);
-                    node.addEventListener('hover:focus', function () {
-                        r.last = node;
-                        var prev = r.active; r.active = k;
-                        r.pos(k);
-                        if (k > 0 || prev > k) r.scroll.update(node, true);
-                        if (k >= r.shown - 4 && r.shown < def.items.length) r.more();
-                        /* cards scrolled into view get their 'visible' (lazy images, status), as Lampa's own lines do on update */
-                        else { try { Lampa.Layer.visible(r.scroll.render(true)); } catch (e) { /* ignore */ } }
-                    });
-                    r.scroll.body(true).appendChild(node);
-                    r.els.push(node);
-                    if (Lampa.Controller.own(r)) Lampa.Controller.collectionAppend($(node));
-                })(def.items[r.shown], r.shown);
-            }
-            try { Lampa.Layer.visible(r.scroll.render(true)); } catch (e) { /* ignore */ }
-        };
-        r.ensure = function () { if (!r.shown && def.items.length) r.more(); };
-        r.focusAt = function (k) { k = Math.max(0, Math.min(k, def.items.length - 1)); while (r.shown <= k && r.shown < def.items.length) r.more(); r.last = r.els[k] || null; r.active = k; };
-        r.toggle = function () {
-            page.prefill(idx);
-            Lampa.Controller.add('lampa_hub_line', {
-                link: r,
-                toggle: function () {
-                    Lampa.Controller.collectionSet(r.scroll.render(true));
-                    Lampa.Controller.collectionFocus(r.last || false, r.scroll.render(true));
-                    page.active = idx; page.scroll.update(r.html[0], true);
-                },
-                update: function () { },
-                right: function () { Navigator.move('right'); },
-                left: function () { Navigator.move('left'); },
-                down: function () { page.down(); },
-                up: function () { page.up(); },
-                /* Back: an active search is cleared first, then to the actions row, then out */
-                back: function () { if (page.state.q) page.clearSearch(); else if (page.active > 0) page.jump('actions'); else page.close(); }
-            });
-            Lampa.Controller.toggle('lampa_hub_line');
-        };
-        if (eager) r.more();
-        return r;
-    }
 
     /* доверенные первыми, затем звёзды GitHub, затем свежесть обновления, затем возраст аккаунта автора (старше — выше) */
     function isTrusted(p) { return !isBlocked(p.url) && (p.trusted || (p.sources || []).some(function (s) { return TRUSTED.indexOf(s) >= 0; })); }
@@ -1099,7 +1072,7 @@
         var names = Object.keys(g).sort(function (a, b) { return g[b].length - g[a].length; });
         return names.map(function (n) {
             var list = g[n].sort(byTrust);
-            return { id: 'cat:' + n, cat: n, title: n, count: list.length, items: list, build: function (p) { return pluginCard(p, ctx); } };
+            return { id: 'cat:' + n, cat: n, title: n, count: list.length, total: list.length, items: list, build: function (p) { return pluginCard(p, ctx); } };
         });
     }
 
@@ -1135,114 +1108,216 @@
         var ghFound = full.filter(function (p) { return p.found && !(s.hide_risk && isRisk(p)); }).sort(byTrust);
         var cats = catRows(all, ctx);
 
-        var actions = [
-            { title: 'Поиск', sub: state.q ? 'сейчас: «' + state.q + '» — нажмите, чтобы изменить' : 'по названию, описанию, автору, категории', run: function () { page.search(all); } },
-            { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
-            { id: 'refresh', title: 'Обновить каталог', sub: 'магазины + автопоиск в GitHub · обновлён ' + when, run: function () { runRefresh(); } },
-            { title: 'Категории', sub: 'перейти к ряду', run: function () { page.pickRow(); } },
-            { title: 'Источники', sub: 'какие магазины доступны', run: function () { showSources(pageToggle); } },
-            { title: 'Настройки', sub: 'автопоиск, обновление, свои магазины', run: function () { showSettings(function () { if (page) { page.rebuild(); } }); } }
-        ];
-        var rows = [{ id: 'actions', title: 'Хаб расширений', count: all.length + ' расширений без дублей', items: actions, build: actionCard }];
+        var A = {
+            search: { title: 'Поиск', sub: state.q ? '«' + state.q + '»' : '', show: !!state.q, run: function () { page.search(all); } },
+            reload: { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
+            refresh: { id: 'refresh', title: 'Обновить каталог', sub: 'обновлён ' + when, run: function () { runRefresh(); } },
+            add: { title: 'Добавить по адресу', run: function () { page.addByUrl(); } },
+            sources: { title: 'Источники', run: function () { showSources(pageToggle); } },
+            settings: { title: 'Настройки', run: function () { showSettings(function () { if (page) { page.rebuild(); } }); } }
+        };
+        var rows = [];
         if (state.q) {
             var q = state.q.toLowerCase();
             var res = all.filter(function (p) {
                 return [p.name, p.descr, p.adescr, p.about, p.group, p.author, p.url, (p.alt_names || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
             });
             /* first card: a way back to the whole catalog (Back does the same) */
-            rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length ? res.length + ' найдено' : 'ничего не найдено', items: [{ reset: true }].concat(res), build: function (p) {
-                return p.reset ? actionCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);
+            rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length, total: res.length, empty: 'Ничего не найдено. Попробуйте другое слово или сбросьте поиск.', items: [{ reset: true }].concat(res), build: function (p) {
+                return p.reset ? tileCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);
             } });
         }
-        /* первой карточкой — «Добавить по адресу»; строка есть всегда, даже когда ничего не установлено */
-        rows.push({ id: 'inst', title: 'Установленные', count: instList.length, items: [{ add: true }].concat(instList), build: function (p) {
-            return p.add ? actionCard({ title: 'Добавить по адресу', sub: 'установить плагин по ссылке', run: function () { page.addByUrl(); } }) : plug(p);
-        } });
-        if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, items: fresh, build: plug });
-        if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, items: hist, build: function (e) { return historyCard(e, ctx); } });
-        if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, items: popular, build: plug });
-        if (ghFound.length) rows.push({ id: 'github', title: GH_GROUP, count: ghFound.length, items: ghFound, build: plug });
+        rows.push({ id: 'inst', title: 'Установленные', count: instList.length, total: instList.length, items: instList, build: plug,
+            empty: 'Здесь пока пусто. Выберите категорию слева, откройте плагин и нажмите «Установить».' });
+        if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, total: fresh.length, items: fresh, build: plug });
+        if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, total: hist.length, items: hist, build: function (e) { return historyCard(e, ctx); } });
+        if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, total: popular.length, items: popular, build: plug });
+        if (ghFound.length) rows.push({ id: 'github', title: GH_GROUP, count: ghFound.length, total: ghFound.length, items: ghFound, build: plug });
         cats.forEach(function (r) { rows.push(r); });
-        return rows.filter(function (r) { return r.items.length || r.id === 'actions' || r.id === 'search'; });
+        var out = rows.filter(function (r) { return r.items.length || r.id === 'inst' || r.id === 'search'; });
+        out.top = [A.search, A.reload, A.refresh]; out.bottom = [A.add, A.sources, A.settings]; out.total = all.length;
+        return out;
     }
 
+    /* page: a category menu on the left (like Lampa's own menu), a vertically scrolling grid of the category's cards on the right.
+       Moving over the menu previews the category; OK or → goes into the grid, ← at the grid's left edge or Back returns to the menu. */
     function openPage() {
         if (page) return;
         injectCss(); dirty();
         var prev = Lampa.Controller.enabled().name;
-        var P = page = { rows: [], active: 0, state: { q: '' } };
-        P.html = $('<div class="extensions hub-page"><div class="extensions__body"></div></div>');
-        P.scroll = new Lampa.Scroll({ mask: true });
-        var head = Lampa.Template.get('head_backward', { title: 'Хаб расширений v' + HUB_VERSION });
-        head.find('.head-backward__button').on('click', function () { Lampa.Controller.back(); });
-        P.scroll.append(head[0]);
-        P.scroll.height();
-        P.html.find('.extensions__body').append(P.scroll.render());
-        P.scroll.onWheel = function (step) { if (step > 0) P.down(); else P.up(); };
+        var P = page = { defs: [], menuNodes: {}, menuLast: null, on: null, zone: 'menu', state: { q: '' } };
+        var G = P.grid = { els: [], shown: 0, active: 0, last: null, def: null, lead: 0 };
+        P.html = $('<div class="extensions hub-page"><div class="hub-wrap"><div class="hub-side"><div class="hub-side__head"><div class="hub-side__title">Хаб расширений</div><div class="hub-side__sub"></div></div>' +
+            '<div class="hub-side__body"></div></div><div class="hub-main"><div class="hub-main__head"><div class="hub-main__title"></div><div class="hub-main__pos"></div></div><div class="hub-main__body"></div></div></div></div>');
+        var back = Lampa.Template.get('head_backward', { title: '' });
+        back.find('.head-backward__button').on('click', function () { Lampa.Controller.back(); });
+        P.html.find('.hub-side__head').prepend(back[0]);
+        P.side = new Lampa.Scroll({ mask: true, over: true });
+        P.gs = new Lampa.Scroll({ mask: true, over: true, step: 260 });
+        P.html.find('.hub-side__body').append(P.side.render());
+        P.html.find('.hub-main__body').append(P.gs.render());
+        var gridEl = el('div', 'hub-grid'), sentinel = el('div', 'hub-sentinel');
+        P.gs.body(true).appendChild(gridEl); P.gs.body(true).appendChild(sentinel);
+        var titleEl = P.html.find('.hub-main__title'), posEl = P.html.find('.hub-main__pos'), subEl = P.html.find('.hub-side__sub');
+        var vis = function () { try { Lampa.Layer.visible(P.gs.render(true)); } catch (e) { /* ignore */ } };
+
+        P.side.onWheel = function (step) { if (P.zone !== 'menu') P.toMenu(); Lampa.Controller.enabled().controller[step > 0 ? 'down' : 'up'](); };
+        P.gs.onWheel = function (step) { if (P.zone !== 'grid') P.toGrid(); Lampa.Controller.enabled().controller[step > 0 ? 'down' : 'up'](); };
+
+        /* «12 / 1635»: the focused card's place in the category (leading service tiles, e.g. «Сбросить поиск», do not count) */
+        G.pos = function (k) {
+            var total = G.def ? G.def.total : 0;
+            posEl.empty();
+            if (!total) return;
+            if (k >= G.lead) posEl.append($('<b></b>').text(k - G.lead + 1)).append(document.createTextNode(' / ' + total));
+            else posEl.text(total);
+        };
+        G.cols = function () {
+            var f = G.els[0], n = 0;
+            if (!f) return 1;
+            for (var i = 0; i < G.els.length && G.els[i].offsetTop === f.offsetTop; i++) n++;
+            return n || 1;
+        };
+        G.more = function (n) {
+            var items = G.def ? G.def.items : [], end = Math.min(items.length, G.shown + (n || 24));
+            for (; G.shown < end; G.shown++) {
+                (function (item, k) {
+                    var node = G.def.build(item);
+                    node.addEventListener('hover:focus', function () {
+                        G.last = node; G.active = k; G.pos(k);
+                        P.gs.update(node, true);
+                        if (k >= G.shown - G.cols() * 2 && G.shown < items.length) G.more(); else vis();
+                    });
+                    gridEl.appendChild(node);
+                    G.els.push(node);
+                    if (Lampa.Controller.own(G)) Lampa.Controller.collectionAppend($(node));
+                })(items[G.shown], G.shown);
+            }
+            vis();
+        };
+        G.focusAt = function (k) {
+            var n = G.def ? G.def.items.length : 0;
+            if (!n) return;
+            k = Math.max(0, Math.min(k, n - 1));
+            while (G.shown <= k && G.shown < n) G.more();
+            G.last = G.els[k] || null; G.active = k;
+        };
+        /* touch / mouse scrolling does not move focus: the end of the grid asks for the next batch itself */
+        var io = null;
+        try {
+            io = new IntersectionObserver(function (e) { if (e[0] && e[0].isIntersecting && G.def && G.shown < G.def.items.length) G.more(); }, { rootMargin: '600px' });
+            io.observe(sentinel);
+        } catch (e) { io = null; }
+
+        /* show a category's cards in the grid */
+        P.show = function (def, idx) {
+            G.def = def; G.els = []; G.shown = 0; G.active = 0; G.last = null; G.lead = def.items.length - def.total;
+            gridEl.innerHTML = ''; cards = {};
+            titleEl.text(def.title);
+            if (!def.items.length) gridEl.appendChild(el('div', 'hub-empty', def.empty || 'Пусто'));
+            G.more(36);
+            try { P.gs.reset(); } catch (e) { /* ignore */ }
+            if (idx) G.focusAt(idx);
+            G.pos(idx ? G.active : -1);
+            if (idx) { var n = G.els[G.active]; if (n) { try { P.gs.update(n, true); } catch (e) { /* ignore */ } } }
+            vis();
+        };
+        var showT = 0;
+        /* the menu item under the cursor selects its category; walking down the menu previews each one after a short pause */
+        P.select = function (def, now) {
+            if (P.on) P.on.className = P.on.className.replace(' hub-mi--on', '');
+            var n = P.menuNodes[def.id];
+            if (n) { n.className += ' hub-mi--on'; P.on = n; }
+            clearTimeout(showT);
+            if (G.def === def) return;
+            if (now) P.show(def); else showT = setTimeout(function () { if (page === P) P.show(def); }, 140);
+        };
 
         P.clear = function () {
-            P.rows.forEach(function (r) { try { r.scroll.destroy(); } catch (e) { /* ignore */ } r.html.remove(); });
-            P.rows = []; cards = {};
+            var b = P.side.body(true);
+            while (b.firstChild) b.removeChild(b.firstChild);
+            P.menuNodes = {}; P.on = null; P.menuLast = null; reloadNode = null; progNode = null;
         };
+        function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+        function menuFocus(node) { node.addEventListener('hover:focus', function () { P.menuLast = node; P.zone = 'menu'; P.side.update(node, true); }); return node; }
+        function catItem(def) {
+            var n = el('div', 'hub-mi selector layer--visible layer--render');
+            n.appendChild(el('div', 'hub-mi__t', def.title));
+            n.appendChild(el('div', 'hub-mi__n', fmt(def.total)));
+            menuFocus(n);
+            n.addEventListener('hover:focus', function () { P.select(def); });
+            n.addEventListener('hover:enter', function () { P.select(def, true); P.toGrid(); });
+            P.menuNodes[def.id] = n;
+            return n;
+        }
         P.fill = function (keepId, keepIdx) {
             P.clear();
-            var plan = planRows(P.state), at = 0, found = false;
-            plan.forEach(function (def, i) { if (def.id === keepId) { at = i; found = true; } });
-            plan.forEach(function (def, i) {
-                var r = makeRow(def, i, i < 3 || Math.abs(i - at) <= 2);
-                P.scroll.body(true).appendChild(r.html[0]);
-                P.rows.push(r);
-            });
-            P.active = at;
-            if (P.rows[at] && keepIdx && found) P.rows[at].focusAt(keepIdx);
-            /* the remaining rows get their first cards in the background, one row per tick:
-               the page shows at once, and touch/mouse scrolling (which does not move P.active) never meets an empty row */
-            var gen = P.gen = (P.gen || 0) + 1;
-            (function bg(i) {
-                while (i < P.rows.length && P.rows[i].shown) i++;
-                if (i >= P.rows.length) return;
-                setTimeout(function () { if (page === P && P.gen === gen) { P.rows[i].ensure(); bg(i + 1); } }, 60);
-            })(0);
+            var plan = P.defs = planRows(P.state), body = P.side.body(true), def = null;
+            subEl.text('v' + HUB_VERSION + ' · ' + fmt(plan.total) + ' без дублей');
+            plan.top.forEach(function (a) { body.appendChild(menuFocus(actionCard(a))); });
+            body.appendChild(el('div', 'hub-sep'));
+            plan.forEach(function (d) { body.appendChild(catItem(d)); if (d.id === keepId) def = d; });
+            body.appendChild(el('div', 'hub-sep'));
+            plan.bottom.forEach(function (a) { body.appendChild(menuFocus(actionCard(a))); });
+            if (!def) def = plan.filter(function (d) { return d.id === 'search' || (d.id === 'inst' && d.items.length); })[0] || plan.filter(function (d) { return d.items.length; })[0] || plan[0];
+            G.def = null;
+            P.select(def, true);
+            P.menuLast = P.menuNodes[def.id];
+            if (keepIdx && def.id === keepId) { P.show(def, keepIdx); }
+            try { Lampa.Layer.update(P.html); } catch (e) { /* ignore */ }
         };
         /* soft: background refresh — redraw, but take focus only if the hub page has it (not an open card/menu) */
         P.rebuild = function (soft) {
-            var cur = P.rows[P.active];
-            P.fill(cur && cur.def.id, cur ? cur.active : 0);
+            var id = G.def && G.def.id, idx = G.active;
+            P.fill(id, idx);
             var en = soft && Lampa.Controller.enabled && Lampa.Controller.enabled();
             if (!soft || (en && /^lampa_hub/.test(en.name || ''))) P.toggle();
         };
-        /* fill the row in focus and its neighbours, so scrolling down never shows an empty row */
-        P.prefill = function (i) { for (var j = Math.max(0, i - 1); j <= i + 2 && j < P.rows.length; j++) P.rows[j].ensure(); };
-        P.down = function () { if (P.active < P.rows.length - 1) { P.active++; P.rows[P.active].toggle(); } };
-        P.up = function () { if (P.active > 0) { P.active--; P.rows[P.active].toggle(); } };
-        P.jump = function (id) {
-            for (var i = 0; i < P.rows.length; i++) if (P.rows[i].def.id === id) { P.active = i; P.rows[i].toggle(); return; }
+
+        Lampa.Controller.add('lampa_hub', {
+            link: P,
+            toggle: function () {
+                P.zone = 'menu';
+                Lampa.Controller.collectionSet(P.side.render(true));
+                Lampa.Controller.collectionFocus(P.menuLast || false, P.side.render(true));
+            },
+            update: function () { },
+            up: function () { Navigator.move('up'); },
+            down: function () { Navigator.move('down'); },
+            right: function () { P.toGrid(); },
+            left: function () { },
+            /* Back: an active search is cleared first, then out */
+            back: function () { if (P.state.q) P.clearSearch(); else P.close(); }
+        });
+        Lampa.Controller.add('lampa_hub_line', {
+            link: G,
+            toggle: function () {
+                P.zone = 'grid';
+                Lampa.Controller.collectionSet(P.gs.render(true));
+                Lampa.Controller.collectionFocus(G.last || G.els[0] || false, P.gs.render(true));
+            },
+            update: function () { },
+            right: function () { Navigator.move('right'); },
+            left: function () { if (G.active % G.cols() === 0) P.toMenu(); else Navigator.move('left'); },
+            down: function () { Navigator.move('down'); },
+            up: function () { Navigator.move('up'); },
+            back: function () { P.toMenu(); }
+        });
+        P.toMenu = function () { P.zone = 'menu'; Lampa.Controller.toggle('lampa_hub'); };
+        P.toGrid = function () {
+            if (!G.els.length) return;
+            P.zone = 'grid'; Lampa.Controller.toggle('lampa_hub_line');
         };
-        P.pickRow = function () {
-            var items = P.rows.filter(function (r) { return r.def.id !== 'actions'; }).map(function (r) {
-                return { title: r.def.title, subtitle: r.def.count ? String(r.def.count) : '', id: r.def.id };
-            });
-            Lampa.Select.show({ title: 'Категории', items: items, onBack: function () { P.toggle(); }, onSelect: function (a) { P.jump(a.id); } });
-        };
-        P.toggle = function () {
-            Lampa.Controller.add('lampa_hub', {
-                toggle: function () {
-                    Lampa.Controller.collectionSet(P.html[0]);
-                    if (P.rows.length) P.rows[P.active].toggle();
-                },
-                back: function () { P.close(); }
-            });
-            Lampa.Controller.toggle('lampa_hub');
-        };
-        P.clearSearch = function () { P.state.q = ''; P.fill('actions', 0); P.toggle(); };
+        /* back to where the user was: the grid card or the menu item */
+        P.toggle = function () { if (P.zone === 'grid' && G.els.length) P.toGrid(); else P.toMenu(); };
+        P.clearSearch = function () { P.state.q = ''; P.fill(null, 0); P.toMenu(); };
         P.search = function () {
             Lampa.Input.edit({ title: 'Поиск плагина', value: P.state.q || '', free: true, nosave: true }, function (v) {
                 P.state.q = (v || '').trim();
-                P.fill('actions', 0); P.toggle();
-                if (!P.state.q) return;
-                /* focus the first hit, not the «Сбросить поиск» card before it */
-                P.rows.forEach(function (r) { if (r.def.id === 'search' && r.def.items.length > 1) r.focusAt(1); });
-                P.jump('search');
+                P.fill(P.state.q ? 'search' : null, 0);
+                if (!P.state.q) return P.toMenu();
+                /* focus the first hit, not the «Сбросить поиск» tile before it */
+                if (G.def && G.def.id === 'search' && G.def.items.length > 1) { G.focusAt(1); P.toGrid(); } else P.toMenu();
             });
         };
         P.addByUrl = function () {
@@ -1253,21 +1328,22 @@
             });
         };
         P.close = function () {
-            /* the hub reopens on the same row and card (a search result row is not kept) */
-            var cur = P.rows[P.active];
-            lastPos = cur && cur.def.id !== 'search' ? { id: cur.def.id, idx: cur.active } : null;
-            P.clear();
-            try { P.scroll.destroy(); } catch (e) { /* ignore */ }
+            /* the hub reopens on the same category and card (a search result is not kept) */
+            lastPos = G.def && G.def.id !== 'search' ? { id: G.def.id, idx: G.active } : null;
+            clearTimeout(showT);
+            try { if (io) io.disconnect(); } catch (e) { /* ignore */ }
+            try { P.side.destroy(); P.gs.destroy(); } catch (e) { /* ignore */ }
             P.html.remove();
-            page = null; reloadNode = null; progNode = null;
+            page = null; reloadNode = null; progNode = null; cards = {};
             $('body').removeClass('ambience--enable');
             Lampa.Controller.toggle(prev);
         };
 
-        P.fill(lastPos ? lastPos.id : 'actions', lastPos ? lastPos.idx : 0);
+        P.fill(lastPos ? lastPos.id : null, lastPos ? lastPos.idx : 0);
         $('body').addClass('ambience--enable').append(P.html);
-        /* без этого у скролла страницы нет высоты и «вниз» не прокручивает к нижним категориям */
+        /* без этого у скролла нет высоты */
         try { Lampa.Layer.update(P.html); } catch (e) { /* ignore */ }
+        if (lastPos && lastPos.idx && G.def && G.def.id === lastPos.id && G.els.length) { P.zone = 'grid'; }
         P.toggle();
         try { Lampa.Account.Api.plugins(function () { if (page === P) { dirty(); refreshCards(); } }); } catch (e) { /* not logged in */ }
     }

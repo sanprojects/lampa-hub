@@ -796,6 +796,7 @@
         '.hub-grid{display:flex;flex-wrap:wrap;padding:.6em .6em 2em}' +
         '.hub-grid>.hub-card,.hub-grid>.hub-tile{width:calc(25% - 1.1em);margin:0 1.1em 1.1em 0}' +
         '@supports (display:grid){.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17em,1fr));gap:1.1em}.hub-grid>.hub-card,.hub-grid>.hub-tile{width:auto;margin:0}}' +
+        '.hub-grid .hub-card,.hub-grid .hub-tile{min-width:0;box-sizing:border-box}.hub-grid .hub-card.focus::after,.hub-grid .hub-tile.focus::after{top:-3px;left:-3px;right:-3px;bottom:-3px;border-width:3px}' +
         '.hub-grid .hub-card{min-height:11em}.hub-grid .hub-card .hub-url{display:none}' +
         '.hub-tile{flex-direction:column;text-align:center;min-height:11em}' +
         '.hub-tile__title{font-size:1.2em;margin-bottom:.4em}.hub-tile__sub{font-size:.84em;color:#8D8D8D;line-height:1.4}' +
@@ -1157,6 +1158,7 @@
         var prev = Lampa.Controller.enabled().name;
         var P = page = { defs: [], menuNodes: {}, menuLast: null, on: null, zone: 'menu', state: { q: '' } };
         var G = P.grid = { els: [], shown: 0, active: 0, last: null, def: null, lead: 0 };
+        var memo = {}; /* last card per category: coming back restores the scroll and the focus */
         P.html = $('<div class="extensions hub-page"><div class="hub-wrap"><div class="hub-side"><div class="hub-side__head"><div class="hub-side__title">Хаб расширений</div><div class="hub-side__sub"></div></div>' +
             '<div class="hub-side__body"></div></div><div class="hub-main"><div class="hub-main__head"><div class="hub-main__title"></div><div class="hub-main__pos"></div></div><div class="hub-main__body"></div></div></div></div>');
         var back = Lampa.Template.get('head_backward', { title: '' });
@@ -1194,7 +1196,7 @@
                 (function (item, k) {
                     var node = G.def.build(item);
                     node.addEventListener('hover:focus', function () {
-                        G.last = node; G.active = k; G.pos(k);
+                        G.last = node; G.active = k; G.pos(k); if (G.def && G.def.id !== 'search') memo[G.def.id] = k;
                         P.gs.update(node, true);
                         if (k >= G.shown - G.cols() * 2 && G.shown < items.length) G.more(); else vis();
                     });
@@ -1222,6 +1224,7 @@
         /* show a category's cards in the grid */
         P.show = function (def, idx) {
             G.def = def; G.els = []; G.shown = 0; G.active = 0; G.last = null; G.lead = def.items.length - def.total;
+            if (idx == null) idx = def.id !== 'search' && memo[def.id] || 0;
             gridEl.innerHTML = ''; cards = {};
             titleEl.text(def.title);
             if (!def.items.length) gridEl.appendChild(el('div', 'hub-empty', def.empty || 'Пусто'));

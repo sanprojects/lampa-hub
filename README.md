@@ -1,14 +1,55 @@
-# Lampa Hub (Хаб расширений)
+# Lampa Hub — one store for all Lampa plugins
 
-One Lampa plugin store that merges lampaplugins, k03mad, skaztv, bylampa and lampaguide, dedupes by normalized URL, auto-discovers plugins on GitHub, and keeps a per-plugin history (name, version, date, description, sources, install events).
+**Install in Lampa:** Settings → Extensions → Add plugin →
 
-- `build/build.py` — collects all sources, dedupes, probes URLs, GitHub discovery, bakes `dist/lampa-hub.js` (`--no-github`, `--no-probe`).
-- `plugin/lampa-hub.src.js` — client template (`/*__SEED__*/null` is replaced by the catalog).
-- `dist/lampa-hub.js` — the plugin to add in Lampa: `https://sanprojects.github.io/lampa-hub/lampa-hub.js` (rebuilt and deployed to Pages by `.github/workflows/build.yml` every 6 hours).
-- `dist/catalog.json` — merged catalog.
+```
+https://sanprojects.github.io/lampa-hub/lampa-hub.js
+```
 
-UI: the hub opens as a page styled like Lampa's official "Расширения" — rows of store cards (avatar, author, name, description, date, status badges) per category, plus rows for installed, new/updated, history and popular plugins. The top row has actions: search, categories, refresh catalog, add by URL, sources, settings. While the catalog refreshes (by hand or the automatic background refresh), the «Обновить каталог» card shows the current stage and count — stores, GitHub search, GitHub repositories, installed-plugin check, e.g. `Репозитории GitHub 22/40 · owner/repo · найдено плагинов 9` — with a progress bar; pressing it again shows the same status. Select a card for install / disable / remove / copy URL; the dialog closes at once and the card (badge, check mark) updates in place. Plugins installed through a CUB account carry the `CUB` tag like in Lampa's own list and, as there, can only be enabled/disabled (removal is on cub.best). Each card shows a live status like Lampa's own page (the script is downloaded when the card appears, cached 3 h): `200 Рабочий` if it mentions `Lampa.`, `500 Плагин не подтверждён` otherwise, `404 Ошибка` if it cannot be loaded; a red `!` means Lampa itself failed to load an installed plugin. Card pictures: the store's own image first, otherwise a screenshot from https://tv-ch.ru/lampa-interface/ (matched by plugin URL at build time), otherwise the GitHub avatar / letter.
+![Lampa Hub page in Lampa](docs/hub.png)
 
-Catalog enrichment (build time, `build/build.py`): the source repo on GitHub is resolved from raw/jsDelivr/github.io URLs, and for third-party hosted plugins found by code search (`--no-search` skips it); stars, forks, license, archived flag, last push, repo and owner-account age, topics and the README picture come from the GitHub API; plugins found on GitHub are put into real categories from their name, description and topics. Every plugin gets a domain (shown with its favicon), a `trusted` flag (present in lampaplugins / skaztv / k03mad / bylampa / lampaguide) and a static code scan (`ok` / `warn` / `risk`: miners, eval, obfuscation, cookie/credential access, beacons, IP URLs, plain http) — a heuristic, not a guarantee. Sorting: trusted first, then GitHub stars, last update, owner account age. In the plugin dialog GitHub plugins show the README as plain text (never HTML) and the others show the extended description.
+The hub merges five plugin stores and plugins found on GitHub into one catalog without duplicates, and shows it as a page styled like Lampa's own «Расширения».
 
-Run: `python3 -I build/build.py`. Note: skaztv.online was unreachable at build time, so its seed comes from a Wayback snapshot; the plugin re-fetches the live list on the device.
+## What you get
+
+- **All stores in one list** — lampaplugins, skaztv, k03mad, bylampa, lampaguide, plus GitHub auto-discovery.
+- **No duplicates** — one card per plugin, merged by normalized URL; version copies and mirrors fold into it.
+- **Descriptions everywhere** — from the store, the script header or manifest, the README, or a short auto-description.
+- **Safety hints** — `trusted` mark for store plugins and a static code scan (`ok` / `warn` / `risk`); a heuristic, not a guarantee.
+- **Live status** — `200 Рабочий`, `404 Ошибка`; a red `!` when Lampa failed to load an installed plugin.
+- **History** — installs, removals, new versions and changed code of installed plugins.
+- **One-press actions** — install, disable, remove, copy URL; plugins installed via CUB can be toggled.
+
+## How it works
+
+```mermaid
+flowchart LR
+  S[5 plugin stores] --> B[build/build.py]
+  G[GitHub search] --> B
+  B --> C[dist/seed.json + catalog.json]
+  B --> H[dist/lampa-hub.js]
+  H -- opens the hub --> C
+```
+
+- **CI** — [.github/workflows/build.yml](.github/workflows/build.yml) rebuilds the catalog every 6 hours (`17 */6 * * *`) and deploys `dist/` to GitHub Pages.
+- **Incremental builds** — `dist/probe-cache.json` is published next to `catalog.json` and holds, per plugin URL, its ETag / Last-Modified, body hash and everything derived from the body (scan, description, group, twin sketch), plus GitHub API answers with their ETags. The next build asks with `If-None-Match` / `If-Modified-Since`: an unchanged plugin (304 or the same body) is neither downloaded nor analysed again. Each entry is downloaded in full again after 7 days (plus a per-URL spread); a missing or broken cache, or a changed `build.py`, means a full build. The log line `probe: N fresh, M cached (304/same), K failed` and `probe` in `build-report.json` show how much was reused.
+- **Lazy catalog** — Lampa loads the small `lampa-hub.js` on start; the ~2 MB catalog is fetched only when the hub is opened, then cached until it changes.
+
+| Path | What |
+|---|---|
+| [build/build.py](build/build.py) | collects stores, dedupes, probes URLs, scans code, enriches from GitHub, bakes `dist/` |
+| [plugin/lampa-hub.src.js](plugin/lampa-hub.src.js) | the hub UI (template; the build fills in the catalog URL) |
+| `dist/lampa-hub.js` | the plugin you install |
+| `dist/catalog.json` | the full catalog, also published on Pages |
+| `dist/probe-cache.json` | the incremental-build cache the next build starts from |
+
+## Build locally
+
+```bash
+python3 -I build/build.py               # full build: stores + GitHub (needs GITHUB_TOKEN for code search)
+python3 -I build/build.py --no-github   # stores only, ~1 min
+```
+
+Flags: `--no-probe` skips downloading plugin scripts, `--no-search` skips GitHub code search, `--allow-shrink` publishes a catalog much smaller than the current one, `--full` ignores the probe cache and downloads every plugin again, `--cache PATH` starts from a local `probe-cache.json` (path or URL) instead of the published one.
+
+**Check:** open `dist/catalog.json` — `plugins` holds ~2300 entries; `dist/lampa-hub.js` points to `seed.json?v=<hash>`.

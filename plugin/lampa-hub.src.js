@@ -2,15 +2,90 @@
  * Lampa Hub — единый магазин плагинов.
  * Объединяет магазины lampaplugins / k03mad / skaztv / bylampa / lampaguide + автопоиск на GitHub,
  * убирает дубли, ведёт историю (название, версия, дата, описание, источники и т.д.).
- * Каталог вшит при сборке (build/build.py), на устройстве обновляется сам.
+ * Каталог собирается build/build.py в seed.json рядом со скриптом и качается при первом открытии хаба
+ * (Lampa грузит плагин с ?reset=..., поэтому вшитый каталог скачивался бы при каждом запуске); на устройстве обновляется сам.
  */
 (function () {
     'use strict';
 
-    var SEED = /*__SEED__*/null;
+    /* the build catalog is not baked in: it is fetched from SEED_URL (versioned, so the browser caches it) on first use */
+    var SEED = null, SEED_URL = /*__SEED_URL__*/'';
+    /* fields only the plugin window needs live in a separate file (baked next to the seed), loaded on the first open of a plugin window */
+    var DETAILS = null, DETAILS_URL = /*__DETAILS_URL__*/'';
     var HUB_VERSION = '1.0.0';
     var K_SET = 'lampa_hub_settings', K_CACHE = 'lampa_hub_cache', K_HIST = 'lampa_hub_history';
     var GH_GROUP = 'Найдено в GitHub';
+    /* the hub itself: where it is published and the repo GitHub discovery must skip */
+    var HUB_REPO = 'sanprojects/lampa-hub', HUB_URL = 'https://sanprojects.github.io/lampa-hub/lampa-hub.js';
+    var SELF_URL = (function () { try { return document.currentScript && document.currentScript.src || ''; } catch (e) { return ''; } })();
+    var seedState = SEED_URL ? 0 : 2, seedWait = [];   /* 0 not loaded, 1 loading, 2 done (loaded or failed) */
+    function relHref(rel, base) {
+        try { return new URL(rel, base.split('?')[0]).href; } catch (e) { return base.split('?')[0].replace(/[^/]*$/, '') + rel; }
+    }
+    function seedHref(base) { return relHref(SEED_URL, base); }
+    var seedSlow = 0, seedLoud = false;
+    function withSeed(cb, quiet) {
+        if (seedState === 2) return cb();
+        seedWait.push(cb);
+        /* a user action joining a quiet background load still gets the progress note */
+        if (!quiet && !seedLoud) { seedLoud = true; seedSlow = setTimeout(function () { noty('Загружаю каталог…'); }, 700); }
+        if (seedState === 1) return;
+        seedState = 1;
+        function fin(ok) {
+            clearTimeout(seedSlow); seedState = 2; instMemo = null; catMemo = null;
+            if (!ok && seedLoud) noty('Каталог сборки недоступен — показываю сохранённый на устройстве');
+            seedLoud = false;
+            var w = seedWait; seedWait = [];
+            w.forEach(function (f) { try { f(); } catch (e) { console.error('lampa_hub', e); } });
+            if (!SEED) seedState = 0;   /* failed: the callbacks ran on the device cache, the next use tries again */
+        }
+        /* the script's own address first (a mirror or a self-hosted copy), the published hub as the fallback */
+        var urls = [seedHref(SELF_URL || HUB_URL), seedHref(HUB_URL)].filter(function (u, i, a) { return a.indexOf(u) === i; });
+        (function next(i) {
+            httpJSON(urls[i], { timeout: 60000 }, function (j) {
+                if (j && j.plugins) {
+                    /* the build omits id when it equals keyOf(url) */
+                    j.plugins.forEach(function (p) { p.id = p.id || keyOf(p.url); });
+                    SEED = j; return fin(true);
+                }
+                if (i + 1 < urls.length) return next(i + 1);
+                fin(false);
+            }, function () { if (i + 1 < urls.length) return next(i + 1); fin(false); });
+        })(0);
+    }
+    /* Detail-only fields (the build moves them out of the seed, keep in sync with DETAIL_FIELDS in build/build.py):
+       issues, owner_type, owner_followers, owner_repos, created, license, ldescr, rd, homepage.
+       They are read only by showDetail / githubBlock / readmeNodes; buildCatalog just carries them over.
+       applyDetails() copies whatever fields details.json holds, so the two lists may drift without breaking the client. */
+    var detState = DETAILS_URL ? 0 : 2, detWait = [];   /* 0 not loaded, 1 loading, 2 done (loaded or failed) */
+    function withDetails(cb) {
+        if (detState === 2) return cb();
+        detWait.push(cb);
+        if (detState === 1) return;
+        detState = 1;
+        function fin() {
+            detState = 2;
+            var w = detWait; detWait = [];
+            w.forEach(function (f) { try { f(); } catch (e) { console.error('lampa_hub', e); } });
+            if (!DETAILS) detState = 0;   /* failed: the window stays without those rows, the next open tries again */
+        }
+        /* same order as the seed: the script's own address, then the published hub */
+        var urls = [relHref(DETAILS_URL, SELF_URL || HUB_URL), relHref(DETAILS_URL, HUB_URL)].filter(function (u, i, a) { return a.indexOf(u) === i; });
+        (function next(i) {
+            httpJSON(urls[i], { timeout: 30000 }, function (j) {
+                if (j && typeof j === 'object' && !Array.isArray(j)) { DETAILS = j; return fin(); }
+                if (i + 1 < urls.length) return next(i + 1);
+                fin();
+            }, function () { if (i + 1 < urls.length) return next(i + 1); fin(); });
+        })(0);
+    }
+    /* copy the detail fields of p from details.json; fresher values already on p (device cache) win */
+    function applyDetails(p) {
+        var d = DETAILS && DETAILS[p.id];
+        if (!d) return false;
+        each(d, function (v, f) { if (p[f] == null && v != null) p[f] = v; });
+        return true;
+    }
     var STORES = [
         { name: 'lampaplugins', url: 'https://lampaplugins.github.io/store/extensions.json', kind: 'json' },
         { name: 'k03mad', url: 'https://k03mad.github.io/lampa/store.json', kind: 'json' },
@@ -42,9 +117,10 @@
         if (s.token === undefined) s.token = '';
         if (s.query === undefined) s.query = '';
         if (s.hide_github === undefined) s.hide_github = false;
+        if (s.hide_risk === undefined) s.hide_risk = false;
         return s;
     }
-    function saveSettings(s) { lset(K_SET, s); }
+    function saveSettings(s) { lset(K_SET, s); catMemo = null; }
 
     function cache() {
         var c = ls(K_CACHE, {});
@@ -55,7 +131,7 @@
         c.probe = c.probe || {};
         return c;
     }
-    function saveCache(c) { lset(K_CACHE, c); }
+    function saveCache(c) { lset(K_CACHE, c); catMemo = null; }
 
     /* same normalisation as build.py key() + Lampa's own plugin url rewrites */
     function keyOf(url) {
@@ -63,7 +139,7 @@
         var m = u.match(/^(?:[a-z]+:)?\/\/([^\/?#]+)([^?#]*)(?:\?([^#]*))?/i);
         if (!m) return u.toLowerCase();
         var host = m[1].toLowerCase().replace(/^www\./, '');
-        var q = (m[3] || '').split('&').filter(function (p) { return p && !/^(v|ver|version|t|_|cache|rnd)=/i.test(p); }).join('&');
+        var q = (m[3] || '').split('&').filter(function (p) { return p && !/^(v|ver|version|t|_|cache|rnd|reset|logged|origin|email)=/i.test(p); }).join('&');
         return host + m[2].replace(/\/+$/, '') + (q ? '?' + q : '');
     }
 
@@ -102,19 +178,37 @@
 
     /* live "does the plugin work" check, same idea as Lampa's own extensions page:
        download the script, a body mentioning "Lampa." = works (200), otherwise 500; a failed request = its status / 404 */
-    var K_STAT = 'lampa_hub_status', STAT_TTL = 3 * 36e5, statMem = null, statJobs = [], statBusy = 0;
-    function statAll() { if (!statMem) { statMem = ls(K_STAT, {}); if (typeof statMem !== 'object' || !statMem) statMem = {}; } return statMem; }
+    /* Only installed plugins and the open plugin window are checked live; other cards trust the build's probe (probeStat). */
+    var K_STAT = 'lampa_hub_status', STAT_TTL = 3 * 36e5, statMem = null, statJobs = [], statBusy = 0, statInflight = {}, statTimer = 0;
+    function statPrune(m) { var lim = Date.now() - STAT_TTL; each(m, function (r, u) { if (!r || !(r.t > lim)) delete m[u]; }); return m; }
+    function statAll() { if (!statMem) { statMem = ls(K_STAT, {}); if (typeof statMem !== 'object' || !statMem) statMem = {}; statPrune(statMem); } return statMem; }
     function statFresh(url) { var r = statAll()[url]; return r && Date.now() - r.t < STAT_TTL ? r : null; }
+    /* one storage write per burst of answers, expired entries dropped */
+    function statSave() {
+        clearTimeout(statTimer);
+        statTimer = setTimeout(function () { lset(K_STAT, statPrune(statAll())); }, 2000);
+    }
+    /* status from the build probe, no network: same codes as the live check */
+    function probeStat(pr) {
+        if (!pr || pr.http == null) return { code: '?', ok: 2, txt: 'Не проверялся' };
+        if (pr.http === 200) return pr.lampa === false ? { code: 500, ok: 0, txt: 'Плагин не подтверждён · по сборке' } : { code: 200, ok: 1, txt: 'Рабочий · по сборке' };
+        return { code: pr.http || 404, ok: 0, txt: 'Ошибка · по сборке' };
+    }
     function statPump() {
         while (statBusy < 4 && statJobs.length) {
             statBusy++;
             (function (j) {
                 function fin(r) {
                     r.t = Date.now(); statAll()[j.url] = r;
-                    try { lset(K_STAT, statAll()); } catch (e) { /* ignore */ }
-                    statBusy--; j.cb(r); statPump();
+                    statSave();
+                    statBusy--;
+                    var cbs = statInflight[j.url] || []; delete statInflight[j.url];
+                    cbs.forEach(function (cb) { try { cb(r); } catch (e) { console.error('lampa_hub', e); } });
+                    statPump();
                 }
                 http(j.url, { timeout: 5000 }, function (body) {
+                    /* the body is here anyway: an installed plugin gets its code hash compared (j.url is p.url) */
+                    if (j.p && j.p.url === j.url && installedMap()[j.p.id]) { try { seeBody(j.p, body); } catch (e) { /* ignore */ } }
                     fin(/Lampa\./.test(body) ? { code: 200, ok: 1, txt: 'Рабочий' } : { code: 500, ok: 0, txt: 'Плагин не подтверждён' });
                 }, function (e) {
                     var st = e && e.status;
@@ -124,10 +218,14 @@
             })(statJobs.shift());
         }
     }
-    function statCheck(url, probe, cb) {
+    /* p (optional): the plugin, so an installed one gets its code hash compared on the way */
+    function statCheck(url, probe, cb, p) {
         var r = statFresh(url);
         if (r) return cb(r, true);
-        statJobs.push({ url: url, probe: probe, cb: cb }); statPump();
+        /* the same URL asked from several rows / the window: one request, every caller gets the answer */
+        if (statInflight[url]) return statInflight[url].push(cb);
+        statInflight[url] = [cb];
+        statJobs.push({ url: url, probe: probe, p: p }); statPump();
     }
     function loadFailed(url) { try { return (Lampa.Plugins.errors() || []).indexOf(url) >= 0; } catch (e) { return false; } }
 
@@ -141,7 +239,8 @@
         if (g.charAt(0) === '@' || g.toLowerCase() === 'популярные') return null;
         return GROUPS[g.toLowerCase()] || g;
     }
-    function validUrl(u) { return /^https?:\/\/[^\s<>]+$/.test((u + '').trim()); }
+    /* '{' / '}' rejected: Lampa expands {storage_*} templates in plugin URLs, which would leak settings into the request */
+    function validUrl(u) { return /^https?:\/\/[^\s<>{}]+$/.test((u + '').trim()); }
 
     function parseJsonStore(name, data) {
         var out = [];
@@ -207,21 +306,29 @@
     /* ------------------------------------------------------------------ catalog merge */
     function rank(s) { var i = PRIORITY.indexOf(s); return i < 0 ? 99 : i; }
 
+    /* the merged catalog is cached: it is rebuilt only after the seed, the device cache or the settings change */
+    var catMemo = null;
     function buildCatalog() {
+        /* a copy of the list (callers push into it); the plugin objects are shared */
+        if (!catMemo) catMemo = mergeCatalog();
+        return catMemo.slice();
+    }
+    function mergeCatalog() {
         var byk = {}, order = [];
         function take(p) {
             var k = p.id || keyOf(p.url);
             var e = byk[k];
             if (!e) { e = byk[k] = JSON.parse(JSON.stringify(p)); e.id = k; e.sources = e.sources || []; order.push(k); return; }
             if (e.url !== p.url && p.url && (e.mirrors || []).indexOf(p.url) < 0) e.mirrors = (e.mirrors || []).concat([p.url]);
-            ['author', 'version', 'page', 'img', 'status', 'updated', 'repo', 'stars', 'pushed', 'created', 'topics', 'license', 'homepage', 'popular', 'probe'].forEach(function (f) {
+            ['author', 'version', 'page', 'img', 'status', 'updated', 'repo', 'stars', 'pushed', 'created', 'topics', 'license', 'homepage', 'popular', 'probe',
+                'about', 'adescr', 'hints', 'cover', 'sig'].forEach(function (f) {
                 if (e[f] == null && p[f] != null) e[f] = p[f];
             });
             if (p.descr && (!e.descr || p.descr.length > e.descr.length)) e.descr = p.descr;
             (p.sources || []).forEach(function (s) { if (e.sources.indexOf(s) < 0) e.sources.push(s); });
             if (p.group && (e.group === 'Разное' || !e.group) && p.group !== GH_GROUP) e.group = p.group;
         }
-        (SEED && SEED.plugins || []).forEach(take);
+        (SEED && SEED.plugins || []).forEach(function (p) { p.id = p.id || keyOf(p.url); take(p); });
         var c = cache();
         c.raw.forEach(function (r) {
             if (!r.url || !validUrl(r.url)) return;
@@ -247,13 +354,57 @@
 
     /* ------------------------------------------------------------------ history */
     function history() { var h = ls(K_HIST, '[]'); return Object.prototype.toString.call(h) === '[object Array]' ? h : []; }
-    function logEvent(type, p, extra) {
-        var h = history();
-        h.unshift({ ts: Date.now(), date: today(), type: type, id: p.id, name: p.name, version: p.version || null, updated: p.updated || null,
-            descr: p.descr || null, url: p.url, author: p.author || null, group: p.group || null, sources: p.sources || [], extra: extra || null });
+    /* evs: [[type, p, extra], ...] — one read and one storage write for the whole batch */
+    function logEvents(evs) {
+        if (!evs.length) return;
+        var h = history(), ts = Date.now(), d = today();
+        evs.forEach(function (ev) {
+            var type = ev[0], p = ev[1], extra = ev[2];
+            h.unshift({ ts: ts, date: d, type: type, id: p.id, name: p.name, version: p.version || null, updated: p.updated || null,
+                descr: p.descr || null, url: p.url, author: p.author || null, group: p.group || null, sources: p.sources || [], extra: extra || null });
+        });
         lset(K_HIST, h.slice(0, 600));
     }
-    var TYPE_TXT = { installed: 'установлен', removed: 'удалён', updated: 'обновление версии', 'new': 'новый в каталоге', enabled: 'включён', disabled: 'выключен', checked: 'проверен' };
+    function logEvent(type, p, extra) { logEvents([[type, p, extra]]); }
+    var TYPE_TXT = { installed: 'установлен', removed: 'удалён', updated: 'обновление версии', 'new': 'новый в каталоге', enabled: 'включён', disabled: 'выключен', checked: 'проверен',
+        changed: 'код изменился' };
+    /* id -> ts of the latest 'installed' event (plugins added outside the hub have none) */
+    function instDates() {
+        var m = {};
+        history().forEach(function (h) { if (h.type === 'installed' && !(m[h.id] > h.ts)) m[h.id] = h.ts; });
+        return m;
+    }
+
+    /* ------------------------------------------------------------------ code hash of installed plugins (catalog sig.h) */
+    /* FNV-1a 32-bit over the UTF-8 bytes, '\r' removed and trimmed: the same as sig_hash() in build/build.py.
+       ES5: no Math.imul, the multiplication by 0x01000193 is spelled as shifts and adds, kept 32-bit by >>> 0 */
+    function fnv1a(s) {
+        s = unescape(encodeURIComponent((s + '').replace(/\r/g, '').trim()));
+        var h = 0x811c9dc5;
+        for (var i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
+            h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+        }
+        return ('0000000' + h.toString(16)).slice(-8);
+    }
+    /* id -> { h: last hash seen on the device, t: when, ch: when a change was seen } */
+    var K_SIG = 'lampa_hub_sigs', sigMem = null;
+    function sigAll() { if (!sigMem) { sigMem = ls(K_SIG, {}); if (typeof sigMem !== 'object' || !sigMem) sigMem = {}; } return sigMem; }
+    function sigSave() { lset(K_SIG, sigAll()); }
+    /* body of an installed plugin fetched from p.url (the address the build hashed, never a mirror):
+       a hash other than the last one seen here (or, the first time, other than the build's sig.h) is a 'changed' event.
+       evs: collect the event instead of writing it (the caller logs and saves once) */
+    function seeBody(p, body, evs) {
+        var h = fnv1a(body), m = sigAll(), r = m[p.id], was = r ? r.h : p.sig && p.sig.h, now = Date.now();
+        var ch = was && was !== h;
+        if (ch) {
+            var ev = ['changed', p, { from: was, to: h }];
+            if (evs) evs.push(ev); else logEvent(ev[0], ev[1], ev[2]);
+        }
+        m[p.id] = { h: h, t: now, ch: ch ? now : (r && r.ch) || 0 };
+        if (!evs) sigSave();
+        return h;
+    }
 
     /* ------------------------------------------------------------------ installed plugins */
     /* Установленные плагины: локальные (Lampa.Plugins) и из аккаунта CUB (account_plugins). Как и в оригинальном
@@ -268,19 +419,38 @@
         }
         return cubMem;
     }
+    /* Lampa refuses to load these (src/core/plugins.js: fixed list + cub blacklist cached in Storage 'plugins_blacklist') */
+    var LAMPA_BLOCK = ['lipp.xyz', 'llpp.xyz', 'scabrum.github.io', 'bylampa.github.io', 'tinyurl.com', 't.me/', '4pda.', 'teletype.in', 'yotube.com'];
+    var blockMemo = null;
+    function isBlocked(url) {
+        if (!blockMemo) { var c = ls('plugins_blacklist', '[]'); blockMemo = LAMPA_BLOCK.concat(Array.isArray(c) ? c : []).filter(function (b) { return typeof b === 'string' && b; }).map(function (b) { return b.toLowerCase(); }); }
+        var u = String(url || '').toLowerCase();
+        return blockMemo.some(function (b) { return u.indexOf(b) >= 0; });
+    }
+    function isHub(url) { var k = keyOf(url || ''); return k === keyOf(HUB_URL) || (k.indexOf('lampa-hub') >= 0 && /sanprojects/i.test(k)); }
     function installedMap() {
         if (instMemo) return instMemo;
         var m = {};
-        try { Lampa.Plugins.get().forEach(function (p) { m[keyOf(p.url)] = { url: p.url, status: p.status ? 1 : 0, name: p.name, local: p, cub: null }; }); } catch (e) { /* ignore */ }
-        cubAll().forEach(function (c) {
+        /* ord: Lampa.Plugins.add appends, so the list index is the install order (bigger = newer); CUB-only ones get their account list index below every local one */
+        try { Lampa.Plugins.get().forEach(function (p, i) { m[keyOf(p.url)] = { url: p.url, status: p.status ? 1 : 0, name: p.name, local: p, cub: null, ord: 100000 + i }; }); } catch (e) { /* ignore */ }
+        cubAll().forEach(function (c, i) {
             if (!c || !c.url) return;
-            var k = keyOf(c.url), v = m[k] || (m[k] = { url: c.url, status: 0, name: c.name, local: null, cub: null });
+            var k = keyOf(c.url), v = m[k] || (m[k] = { url: c.url, status: 0, name: c.name, local: null, cub: null, ord: i });
             v.cub = c; v.status = v.status || c.status ? 1 : 0;
         });
         (SEED && SEED.plugins || []).forEach(function (p) {
-            if (m[p.id] || !p.mirrors) return;
-            for (var i = 0; i < p.mirrors.length; i++) { var a = m[keyOf(p.mirrors[i])]; if (a) { m[p.id] = a; return; } }
+            if (m[p.id]) return;
+            /* the build may rewrite p.url (e.g. to jsDelivr) while keeping the old id: look up both */
+            var a = m[keyOf(p.url)];
+            if (a) { m[p.id] = a; return; }
+            for (var i = 0; i < (p.mirrors || []).length; i++) { a = m[keyOf(p.mirrors[i])]; if (a) { m[p.id] = a; return; } }
         });
+        /* the hub is running, so it is installed whatever URL it was added by (Pages, jsDelivr, http/https, CUB) */
+        var self = SELF_URL && m[keyOf(SELF_URL)];
+        if (!self) for (var k in m) if (isHub(m[k].url)) { self = m[k]; break; }
+        if (!self) self = { url: SELF_URL || HUB_URL, status: 1, name: 'Хаб расширений', local: null, cub: null };
+        m[keyOf(HUB_URL)] = self;
+        (SEED && SEED.plugins || []).forEach(function (p) { if (p.repo === HUB_REPO || isHub(p.url)) m[p.id] = self; });
         return (instMemo = m);
     }
     /* что изменилось с момента запуска Lampa: плагины подключаются при старте, так что убранный плагин
@@ -312,6 +482,7 @@
 
     function install(p, done) {
         if (installedMap()[p.id]) { noty('Уже установлен'); return done && done(); }
+        if (isBlocked(p.url)) { noty('Lampa блокирует этот адрес — плагин не загрузится'); return done && done(); }
         touch(p.id);
         Lampa.Plugins.add({ url: p.url, status: 1, name: p.name, author: p.author || '@hub' });
         dirty();
@@ -325,7 +496,7 @@
         if (!v.local) { noty('Установлен через CUB — удалить можно только на cub.best, здесь его можно лишь выключить'); return done && done(); }
         touch(p.id);
         /* одна и та же ссылка могла быть добавлена дважды (хаб + штатный раздел, http/https): убираем все записи */
-        var keys = {}; keys[p.id] = 1; keys[keyOf(v.url)] = 1;
+        var keys = {}; keys[p.id] = 1; keys[keyOf(v.url)] = 1; keys[keyOf(p.url)] = 1;
         (p.mirrors || []).forEach(function (m) { keys[keyOf(m)] = 1; });
         var same = [];
         try { Lampa.Plugins.get().forEach(function (x) { if (x && x.url && keys[keyOf(x.url)]) same.push(x); }); } catch (e) { /* ignore */ }
@@ -404,13 +575,14 @@
     }
 
     function refresh(opt, finish) {
+        if (seedState !== 2) return withSeed(function () { refresh(opt, finish); }, opt && opt.quiet);
         opt = opt || {};
         if (refreshing) return finish && finish('busy');
         refreshing = true;
         var set = settings(), c = cache(), before = {}, report = [];
         buildCatalog().forEach(function (p) { before[p.id] = p; });
         var stores = STORES.concat((set.stores || []).map(function (u, i) { return { name: 'custom' + (i + 1), url: u, kind: /\.json(\?|$)/.test(u) ? 'json' : 'auto' }; }));
-        var fresh = {};
+        var fresh = {}, sigEvs = [];
 
         function stage1(cb) {
             var bad = 0;
@@ -429,12 +601,19 @@
                             }
                         }
                     } catch (e) { c.sources[s.name] = { ok: false, ts: Date.now(), err: 'parse' }; return next(); }
+                    /* an empty answer is a failure: the store's records from the last good refresh stay (fresh[name] unset) */
+                    var EMPTY = 'пустой ответ';
                     if (s.follow) {
                         return http(s.follow, { timeout: 20000 }, function (t2) {
-                            try { recs = parseJsonStore(s.name, JSON.parse(t2)); fresh[s.name] = recs; c.sources[s.name] = { ok: true, ts: Date.now(), count: recs.length }; } catch (e) { c.sources[s.name] = { ok: false, ts: Date.now(), err: 'parse' }; }
+                            try {
+                                recs = parseJsonStore(s.name, JSON.parse(t2));
+                                if (recs.length) { fresh[s.name] = recs; c.sources[s.name] = { ok: true, ts: Date.now(), count: recs.length }; }
+                                else c.sources[s.name] = { ok: false, ts: Date.now(), err: EMPTY };
+                            } catch (e) { c.sources[s.name] = { ok: false, ts: Date.now(), err: 'parse' }; }
                             next();
                         }, function () { c.sources[s.name] = { ok: false, ts: Date.now(), err: 'network' }; next(); });
                     }
+                    if (!recs.length) { c.sources[s.name] = { ok: false, ts: Date.now(), err: EMPTY }; return next(); }
                     fresh[s.name] = recs; c.sources[s.name] = { ok: true, ts: Date.now(), count: recs.length };
                     next();
                 }, function (e) { c.sources[s.name] = { ok: false, ts: Date.now(), err: e && e.status ? 'HTTP ' + e.status : 'недоступен' }; next(); });
@@ -446,18 +625,18 @@
         }
 
         function stage2(cb) {   // GitHub discovery
-            if (!set.github) return cb();
+            if (!set.github || opt.bg) return cb();   /* background refresh: stores only */
             var hd = { 'Accept': 'application/vnd.github+json' };
             if (set.token) hd.Authorization = 'Bearer ' + set.token;
-            var repos = {}, limited = false;
+            var repos = {}, limited = false, qFail = 0;
             var queries = GH_QUERIES.concat(set.query ? [set.query] : []);
             setProg('search', 'Поиск в GitHub', 0, queries.length, queries[0]);
             queue(queries, function (q, next) {
                 if (limited) return next();
                 httpJSON('https://api.github.com/search/repositories?per_page=30&sort=updated&q=' + encodeURIComponent(q), { headers: hd, nofallback: true }, function (d) {
-                    (d.items || []).forEach(function (r) { if (!r.fork && !r.archived) repos[r.full_name] = r; });
+                    (d.items || []).forEach(function (r) { if (!r.fork && !r.archived && r.full_name.toLowerCase() !== HUB_REPO) repos[r.full_name] = r; });
                     next();
-                }, function (e) { if (e && e.rate) limited = true; next(); });
+                }, function (e) { if (e && e.rate) limited = true; qFail++; next(); });
             }, 1, function () {
                 var names = Object.keys(repos).filter(function (n) { return c.gh.repos[n] !== repos[n].pushed_at; }).slice(0, opt.deep ? 40 : 12);
                 var found = [];
@@ -466,10 +645,14 @@
                 queue(names, function (n, next) {
                     var r = repos[n], br = r.default_branch || 'main';
                     httpJSON('https://data.jsdelivr.com/v1/package/gh/' + n + '@' + br + '/flat', {}, function (d) {
+                        /* a file that failed for a transient reason (network, rate limit, 5xx): the repo is not marked checked, the next refresh retries it */
+                        var netErr = false;
                         var cands = (d.files || []).filter(function (f) { return /\.js$/.test(f.name) && !/\.min\.js$/.test(f.name) && f.name.indexOf('node_modules') < 0 && f.size > 400 && f.size < 800000; }).slice(0, 8);
                         queue(cands, function (f, n2) {
                             var path = f.name.replace(/^\//, '');
-                            var url = r.has_pages ? 'https://' + r.owner.login.toLowerCase() + '.github.io/' + r.name + '/' + path : 'https://cdn.jsdelivr.net/gh/' + n + '@' + br + '/' + path;
+                            /* a user/org site repo (<owner>.github.io) is served from the root, not from /<repo>/ */
+                            var own = r.owner.login.toLowerCase(), site = r.name.toLowerCase() === own + '.github.io';
+                            var url = r.has_pages ? 'https://' + own + '.github.io/' + (site ? '' : r.name + '/') + path : 'https://cdn.jsdelivr.net/gh/' + n + '@' + br + '/' + path;
                             var k = keyOf(url);
                             if (known[k] || c.gh.rejected[k]) return n2();
                             http(url, { timeout: 15000 }, function (body, h) {
@@ -480,10 +663,15 @@
                                     version: info.ver_parsed, group: GH_GROUP, repo: n, stars: r.stargazers_count, pushed: (r.pushed_at || '').slice(0, 10),
                                     created: (r.created_at || '').slice(0, 10), topics: r.topics, license: r.license && r.license.spdx_id, homepage: r.html_url, found: true });
                                 n2();
-                            }, function () { n2(); });
-                        }, 3, function () { c.gh.repos[n] = r.pushed_at; next(); });
+                            }, function (e) { var st = e && e.status; if (!st || e.rate || st >= 500) netErr = true; n2(); });
+                        }, 3, function () { if (!netErr) c.gh.repos[n] = r.pushed_at; next(); });
                     }, function () { next(); });
-                }, 2, function () { fresh.github = (fresh.github || []).concat(found); cb(); }, function (k, t, n) {
+                }, 2, function () {
+                    fresh.github = (fresh.github || []).concat(found);
+                    c.sources.github = limited || qFail === queries.length ? { ok: false, ts: Date.now(), count: found.length, err: limited ? 'лимит запросов GitHub' : 'недоступен' }
+                        : { ok: true, ts: Date.now(), count: found.length };
+                    cb();
+                }, function (k, t, n) {
                     setProg('repos', 'Репозитории GitHub', k, t, n + ' · найдено плагинов ' + found.length);
                 });
             }, function (k, t, q) {
@@ -492,11 +680,12 @@
         }
 
         function stage3(cb) {   // probe installed plugins: version + last-modified
+            if (opt.bg) return cb();
             var inst = installedMap(), list = buildCatalog().filter(function (p) { return inst[p.id]; });
             setProg('probe', 'Проверка установленных', 0, list.length, list.length ? '' : 'нет установленных');
             queue(list, function (p, next) {
-                http(p.url, { timeout: 12000 }, function (body, h) { c.probe[p.id] = parseScript(body, h); next(); }, function () { next(); });
-            }, 3, cb, function (n, t, p) { setProg('probe', 'Проверка установленных', n, t, p.name); });
+                http(p.url, { timeout: 12000 }, function (body, h) { c.probe[p.id] = parseScript(body, h); seeBody(p, body, sigEvs); next(); }, function () { next(); });
+            }, 3, function () { sigSave(); cb(); }, function (n, t, p) { setProg('probe', 'Проверка установленных', n, t, p.name); });
         }
 
         stage1(function () {
@@ -512,15 +701,16 @@
                     c.raw = raw.concat(keepGh, fresh.github || []);
                     c.ts = Date.now();
                     saveCache(c);
-                    var after = buildCatalog(), nNew = 0, nUpd = 0, vers = ls('lampa_hub_versions', {});
+                    var after = buildCatalog(), nNew = 0, nUpd = 0, vers = ls('lampa_hub_versions', {}), evs = sigEvs;
                     after.forEach(function (p) {
-                        if (!before[p.id] && SEED) { nNew++; logEvent('new', p); }
+                        if (!before[p.id] && SEED) { nNew++; evs.push(['new', p]); }
                         var pv = vers[p.id];
                         if (p.version) {
-                            if (pv && pv !== p.version) { nUpd++; logEvent('updated', p, { from: pv, to: p.version }); }
+                            if (pv && pv !== p.version) { nUpd++; evs.push(['updated', p, { from: pv, to: p.version }]); }
                             vers[p.id] = p.version;
                         }
                     });
+                    logEvents(evs);
                     lset('lampa_hub_versions', vers);
                     refreshing = false; prog = null; syncProg();
                     var ok = 0, bad = 0; each(c.sources, function (s) { if (s.ok) ok++; else bad++; });
@@ -532,8 +722,17 @@
 
     /* ------------------------------------------------------------------ UI: page in the look of Lampa's official "Расширения" */
     var CSS = '' +
-        '.hub-card .hub-shot{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}' +
+        '.hub-card .hub-shot,.hub-card .hub-shade{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:1em;pointer-events:none}' +
+        '.hub-card .hub-shot{object-fit:cover;opacity:0;transition:opacity .3s}' +
         '.hub-card .hub-shot.loaded{opacity:1}' +
+        '.hub-card .hub-shade{display:none;background:linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,.15) 28%,rgba(0,0,0,.78) 52%,rgba(0,0,0,.9) 100%)}' +
+        '.hub-card--pic .hub-shade{display:block}' +
+        '.hub-card--pic .extensions__item-imagebox{background:none!important}' +
+        '.hub-card--pic .extensions__item-icon,.hub-card--pic .extensions__item-letter{display:none}' +
+        '.hub-card--pic .extensions__item-body{text-shadow:0 1px 3px rgba(0,0,0,.9)}' +
+        '.hub-card--pic .extensions__cub{background-color:rgba(0,0,0,.6);text-shadow:0 1px 3px rgba(0,0,0,.9)}' +
+        '.hub-card--pic .extensions__item-author,.hub-card--pic .hub-meta,.hub-card--pic .hub-url{color:#c8c8c8}' +
+        '.hub-card--pic .extensions__item-descr{opacity:.95}' +
         '.hub-card .extensions__item-author{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
         '.hub-card .extensions__item-name{overflow:hidden;text-overflow:ellipsis}' +
         '.hub-card .extensions__item-descr{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:3em;margin-top:.5em;opacity:.8}' +
@@ -561,6 +760,8 @@
         '.hub-md__code{font-family:monospace;font-size:.85em;white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,.3);border-radius:.3em;padding:.6em .8em}' +
         '.hub-md code{font-family:monospace;font-size:.9em;background:rgba(0,0,0,.3);border-radius:.25em;padding:.05em .35em}' +
         '.hub-md__a{text-decoration:underline;opacity:.9}' +
+        '.hub-md--text .hub-md__p{white-space:pre-line}.hub-md--text .hub-md__i:first-child{margin-top:0!important}' +
+        '.hub-md--text .hub-md__h3{font-size:1em;margin-top:.6em!important}' +
         '.hub-btns{display:flex;flex-wrap:wrap;margin-bottom:.6em}' +
         '.hub-badge{position:absolute;top:0;right:0;background-color:rgba(0,0,0,.18);border-radius:.3em;padding:.3em .4em .4em;font-size:.78em}' +
         '.hub-badge--free{color:#6DCE4B}.hub-badge--shareware{color:#ffd016}.hub-badge--paid{color:#8D8D8D}.hub-badge--bad{color:#ff9d6e}' +
@@ -579,7 +780,15 @@
         '.hub-prog i{display:block;height:100%;width:0;background:#4caf50;transition:width .3s}' +
         '.hub-act--busy .hub-prog{display:block}' +
         '.hub-act--busy .hub-act__sub{color:#fff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}' +
-        '.hub-page .extensions__block-title span{color:#8D8D8D;font-size:.8em;margin-left:.6em}';
+        '.hub-page .extensions__block-title span{color:#8D8D8D;font-size:.8em;margin-left:.6em}' +
+        '.hub-dlabel{color:#8D8D8D;font-size:.85em;margin-right:.5em}' +
+        '.hub-pic{display:block;max-width:100%;max-height:14em;margin:.4em 0 .6em;border-radius:.4em}' +
+        '.hub-pic--own{width:100%;height:auto;max-height:60vh;object-fit:contain;background:rgba(0,0,0,.25)}' +
+        '.hub-pic--own.hub-pic--nofit{width:auto;margin-left:auto;margin-right:auto}' +
+        '.hub-rd--rows>.selector{border-radius:.3em;margin:0 -.3em;padding:0 .3em}.hub-rd--rows>.selector.focus{background-color:rgba(255,255,255,.1)}' +
+        '.hub-md--text .hub-md__i.selector{border-radius:.3em}.hub-md--text .hub-md__i.selector.focus{background-color:rgba(255,255,255,.1)}';
+    /* old WebViews (Android 4.4, older Tizen / webOS) have no object-fit: an <img> there is stretched to its box */
+    var OBJ_FIT = 'objectFit' in document.documentElement.style;
 
     function injectCss() {
         if (document.getElementById('lampa-hub-css')) return;
@@ -618,8 +827,10 @@
             if (started) return; started = true;
             var hit = statFresh(o.statusUrl);
             if (hit) return show(hit);
+            /* not installed: the build already downloaded it, no request (and no user IP) to a third-party host */
+            if (!(o.live && o.live())) return show(probeStat(o.probe));
             line.appendChild(el('div', 'extensions__item-check'));
-            statCheck(o.statusUrl, o.probe, show);
+            statCheck(o.statusUrl, o.probe, show, o.plug);
         }
         card.addEventListener('visible', start);
         card.addEventListener('hover:focus', start);
@@ -634,32 +845,52 @@
         box.style.backgroundImage = 'radial-gradient(ellipse farthest-corner at center, ' + stops + ')';
         var letter = el('div', 'extensions__item-letter', (o.name || '?').trim().slice(0, 1).toUpperCase());
         box.appendChild(letter);
+        /* images get their src only when Lampa reports the card on screen (Layer.visible -> 'visible', as its own
+           extension cards do) or when it gets focus; hundreds of cards no longer fetch avatars / shots / favicons at once */
+        var lazy = [];
         if (o.avatar) {
             var img = el('img', 'extensions__item-icon');
             img.onload = function () { img.className += ' loaded'; letter.style.display = 'none'; };
             img.onerror = function () { img.style.display = 'none'; };
-            img.src = 'https://github.com/' + encodeURIComponent(o.avatar) + '.png?size=120';
+            lazy.push([img, 'https://avatars.githubusercontent.com/' + encodeURIComponent(o.avatar) + '?s=64']);
             box.appendChild(img);
         }
+        /* the plugin's own picture (o.img, never the shared repo cover) fills the whole card under a dark gradient that keeps
+           the text readable; until it loads, if it fails or is only a small icon (a 60px flag), the card keeps the usual imagebox look */
         if (o.img) {
-            var shot = el('img', 'hub-shot');
-            shot.onload = function () { shot.className += ' loaded'; };
-            shot.onerror = function () { shot.parentNode && shot.parentNode.removeChild(shot); };
-            shot.src = o.img;
-            box.appendChild(shot);
+            var shot = el('img', 'hub-shot'), shade = el('div', 'hub-shade');
+            shot.onerror = function () { [shot, shade].forEach(function (x) { x.parentNode && x.parentNode.removeChild(x); }); };
+            shot.onload = function () {
+                if (shot.naturalWidth < 200) return shot.onerror();
+                if (!OBJ_FIT && shot.parentNode) {  /* no object-fit: the same picture as a cover background keeps its ratio */
+                    var bg = el('div', 'hub-shot loaded');
+                    bg.style.backgroundImage = 'url("' + shot.src.replace(/["\\\n]/g, encodeURIComponent) + '")';
+                    bg.style.backgroundSize = 'cover'; bg.style.backgroundPosition = 'center';
+                    shot.parentNode.replaceChild(bg, shot); shot = bg;
+                } else shot.className += ' loaded';
+                c.className += ' hub-card--pic';
+            };
+            lazy.push([shot, o.img]);
+            c.appendChild(shot); c.appendChild(shade);
         }
         var body = el('div', 'extensions__item-body');
         if (o.badge) body.appendChild(el('div', 'hub-badge hub-badge--' + o.badge[1], o.badge[0]));
         body.appendChild(el('div', 'extensions__item-author', o.author || ''));
         body.appendChild(el('div', 'extensions__item-name', o.name));
-        if (o.descr) body.appendChild(el('div', 'extensions__item-descr', clip(o.descr, 150)));
+        if (o.descr) {
+            var de = el('div', 'extensions__item-descr');
+            /* dlabel: where the text comes from when it is not the plugin's own description («автоописание») */
+            if (o.dlabel) de.appendChild(el('span', 'hub-dlabel', o.dlabel));
+            de.appendChild(document.createTextNode(clip(o.descr, 150)));
+            body.appendChild(de);
+        }
         var meta = el('div', 'hub-meta');
         if (o.stars) meta.appendChild(el('b', '', '★ ' + o.stars));
         meta.appendChild(document.createTextNode([o.version ? 'v' + o.version : '', o.date || ''].filter(Boolean).join(' · ')));
         if (meta.textContent) body.appendChild(meta);
         if (o.statusUrl) {
             var ur = el('div', 'hub-url');
-            ur.appendChild(fav(o.domain || (o.statusUrl.split('/')[2] || '')));
+            ur.appendChild(fav(o.domain || (o.statusUrl.split('/')[2] || ''), lazy));
             ur.appendChild(el('span', '', shortUrl(o.statusUrl)));
             body.appendChild(ur);
         }
@@ -676,20 +907,31 @@
         }
         body.appendChild(foot);
         c.appendChild(box); c.appendChild(body);
+        function loadImgs() { var l = lazy; lazy = []; l.forEach(function (x) { x[0].src = x[1]; }); }
+        if (!(Lampa.Layer && Lampa.Layer.visible)) loadImgs();   /* no visibility events in this Lampa: load at once */
+        else { c.addEventListener('visible', loadImgs); c.addEventListener('hover:focus', loadImgs); }
         return c;
     }
 
     /* Живые карточки плагинов: после установки/удаления/переключения обновляются на месте, без перестройки страницы */
     var cards = {};
-    function badgeOf(p, v, nw) {
-        if (v) return v.status ? ['Установлен', 'free'] : ['Выключен', 'bad'];
-        if (nw[p.id]) return ['Новое', 'shareware'];
+    /* installed and changed since: the code hash seen on the device changed (main signal), or, when the hub knows
+       the install date, the file got newer than it; only for 14 days. p.updated may be the repo push date, hence no date rule without an install date */
+    function updatedSince(p, it) {
+        var lim = Date.now() - 14 * 864e5, r = sigAll()[p.id], at = it && it[p.id] || 0;
+        if (r && r.ch > lim && r.ch > at) return true;
+        return !!(at && p.updated && p.updated > new Date(at).toISOString().slice(0, 10) && new Date(p.updated).getTime() > lim);
+    }
+    function badgeOf(p, v, ctx) {
+        if (isBlocked(p.url)) return ['Заблокирован Lampa', 'bad'];
+        if (v) return !v.status ? ['Выключен', 'bad'] : updatedSince(p, ctx.it) ? ['Обновлён', 'shareware'] : ['Установлен', 'free'];
+        if (ctx.nw[p.id]) return ['Новое', 'shareware'];
         if (p.found) return ['GitHub', 'paid'];
         return null;
     }
-    function decorate(c, p, v, nw) {
+    function decorate(c, p, v, ctx) {
         var body = c.querySelector('.extensions__item-body'), foot = c.querySelector('.extensions__item-footer');
-        var b = body.querySelector('.hub-badge'), badge = badgeOf(p, v, nw);
+        var b = body.querySelector('.hub-badge'), badge = badgeOf(p, v, ctx);
         if (!badge) { if (b) b.parentNode.removeChild(b); }
         else {
             if (!b) { b = el('div'); body.insertBefore(b, body.firstChild); }
@@ -703,22 +945,65 @@
         else if (!(v && v.cub) && tag) c.removeChild(tag);
     }
     function refreshCards(id) {
-        var inst = installedMap();
+        var inst = installedMap(), it = instDates();   /* install dates fresh: the card may just have been (re)installed */
         (id ? [id] : Object.keys(cards)).forEach(function (k) {
-            (cards[k] || []).forEach(function (r) { decorate(r.node, r.p, inst[k], r.nw); });
+            (cards[k] || []).forEach(function (r) { r.ctx.it = it; decorate(r.node, r.p, inst[k], r.ctx); });
         });
     }
 
+    /* first meaningful line of the script's header comment (decoration such as '====' / '!' skipped) */
+    function aboutLine(s) {
+        var a = (s || '').split('\n');
+        for (var i = 0; i < a.length; i++) {
+            var t = a[i].replace(/^[\s=*#!\-\u2013\u2014_~\u2022>\/]+|[\s=*#!\-\u2013\u2014_~\u2022]+$/g, '');
+            if (/[A-Za-z\u0400-\u04FF]{3}/.test(t)) return t;
+        }
+        return '';
+    }
+    /* hints derived by the build from the code; shown only when there is neither descr nor adescr */
+    function hintRows(p) {
+        var h = p.hints, out = [];
+        if (!h || p.descr || p.adescr) return out;
+        if (h['in'] && h['in'].length) out.push('Встраивается: ' + h['in'].join(', '));
+        if (h.set) out.push('Настройки: ' + h.set);
+        return out;
+    }
+    /* card text: own description (or the original's, labelled, for a copy), else the header comment's first line, else the auto description (labelled), else the code hints */
+    function cardDescr(p) {
+        if (p.descr) return p.dsrc === 'twin' ? [p.descr, 'с оригинала'] : [p.descr];
+        var a = aboutLine(p.about);
+        if (a) return [a];
+        if (p.adescr) return [p.adescr, 'автоописание'];
+        return [hintRows(p).join('. ')];
+    }
     function pluginCard(p, ctx) {
-        var c = baseCard({ name: p.name, seed: p.id, author: authorOf(p), descr: p.descr, stars: p.stars, version: p.version, date: p.updated,
-            avatar: ownerOf(p), img: p.img, statusUrl: p.url, probe: p.probe, domain: p.domain, trusted: isTrusted(p), scan: p.scan });
-        decorate(c, p, installedMap()[p.id], ctx.nw);
-        (cards[p.id] = cards[p.id] || []).push({ node: c, p: p, nw: ctx.nw });
+        var d = cardDescr(p);
+        var c = baseCard({ name: p.name, seed: p.id, author: authorOf(p), descr: d[0], dlabel: d[1], stars: p.stars, version: p.version, date: p.updated,
+            avatar: ownerOf(p), img: p.img, statusUrl: p.url, probe: p.probe, domain: p.domain, trusted: trustedOk(p), scan: p.scan, plug: p,
+            live: function () { return !!installedMap()[p.id]; } });
+        decorate(c, p, installedMap()[p.id], ctx);
+        (cards[p.id] = cards[p.id] || []).push({ node: c, p: p, ctx: ctx });
         c.addEventListener('hover:enter', function () { showDetail(p, pageToggle); });
+        c.addEventListener('hover:long', function () { quickMenu(p, pageToggle); });
         return c;
     }
+    /* long OK on a card: the card's actions without opening it */
+    function quickMenu(p, back) {
+        var v = installedMap()[p.id], items = [];
+        if (!v) { if (!isBlocked(p.url)) items.push({ title: 'Установить', run: function () { install(p); } }); }
+        else {
+            items.push({ title: v.status ? 'Выключить' : 'Включить', run: function () { toggle(p); } });
+            if (v.local) items.push({ title: 'Удалить', run: function () { uninstall(p); } });
+        }
+        items.push({ title: 'Копировать адрес', run: function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } } });
+        items.push({ title: 'Подробнее', keep: true, run: function () { showDetail(p, back); } });
+        Lampa.Select.show({ title: p.name, items: items, onBack: back, onSelect: function (a) {
+            if (a.keep) return a.run();
+            a.run(); refreshCards(); syncReload(); back && back();
+        } });
+    }
 
-    var HIST_BADGE = { installed: 'free', removed: 'paid', updated: 'shareware', 'new': 'shareware', enabled: 'free', disabled: 'bad' };
+    var HIST_BADGE = { installed: 'free', removed: 'paid', updated: 'shareware', 'new': 'shareware', enabled: 'free', disabled: 'bad', changed: 'bad' };
     function historyCard(e, ctx) {
         var txt = (TYPE_TXT[e.type] || e.type) + (e.extra && e.extra.from ? ': ' + e.extra.from + ' → ' + e.extra.to : '');
         var c = baseCard({ name: e.name, seed: e.id, author: e.date, descr: txt + (e.descr ? ' · ' + e.descr : ''), version: e.version, date: e.updated,
@@ -741,12 +1026,13 @@
         return c;
     }
 
-    var page = null;
+    var page = null, lastPos = null;   /* lastPos: row id and card index the hub was closed on */
 
     function pageToggle() { if (page) page.toggle(); }
 
-    /* one horizontal row of cards; cards are appended lazily in batches */
-    function makeRow(def, idx) {
+    /* one horizontal row of cards; cards are appended lazily in batches, and a row far below gets its first batch
+       only when navigation comes near it (r.ensure), so a rebuild does not create every row's cards at once */
+    function makeRow(def, idx, eager) {
         var r = { def: def, els: [], shown: 0, active: 0, last: null };
         r.scroll = new Lampa.Scroll({ horizontal: true, step: window.innerWidth / 4 });
         r.html = $('<div class="extensions__block layer--visible layer--render"><div class="extensions__block-head"><div class="extensions__block-title"></div></div><div class="extensions__block-body"></div></div>');
@@ -767,6 +1053,8 @@
                         var prev = r.active; r.active = k;
                         if (k > 0 || prev > k) r.scroll.update(node, true);
                         if (k >= r.shown - 4 && r.shown < def.items.length) r.more();
+                        /* cards scrolled into view get their 'visible' (lazy images, status), as Lampa's own lines do on update */
+                        else { try { Lampa.Layer.visible(r.scroll.render(true)); } catch (e) { /* ignore */ } }
                     });
                     r.scroll.body(true).appendChild(node);
                     r.els.push(node);
@@ -775,8 +1063,10 @@
             }
             try { Lampa.Layer.visible(r.scroll.render(true)); } catch (e) { /* ignore */ }
         };
+        r.ensure = function () { if (!r.shown && def.items.length) r.more(); };
         r.focusAt = function (k) { k = Math.max(0, Math.min(k, def.items.length - 1)); while (r.shown <= k && r.shown < def.items.length) r.more(); r.last = r.els[k] || null; r.active = k; };
         r.toggle = function () {
+            page.prefill(idx);
             Lampa.Controller.add('lampa_hub_line', {
                 link: r,
                 toggle: function () {
@@ -789,19 +1079,28 @@
                 left: function () { Navigator.move('left'); },
                 down: function () { page.down(); },
                 up: function () { page.up(); },
-                back: function () { page.close(); }
+                /* Back: an active search is cleared first, then to the actions row, then out */
+                back: function () { if (page.state.q) page.clearSearch(); else if (page.active > 0) page.jump('actions'); else page.close(); }
             });
             Lampa.Controller.toggle('lampa_hub_line');
         };
-        r.more();
+        if (eager) r.more();
         return r;
     }
 
     /* доверенные первыми, затем звёзды GitHub, затем свежесть обновления, затем возраст аккаунта автора (старше — выше) */
-    function isTrusted(p) { return p.trusted || (p.sources || []).some(function (s) { return TRUSTED.indexOf(s) >= 0; }); }
+    function isTrusted(p) { return !isBlocked(p.url) && (p.trusted || (p.sources || []).some(function (s) { return TRUSTED.indexOf(s) >= 0; })); }
+    /* risk overrides the trusted source: such a plugin is neither marked nor sorted as trusted */
+    function isRisk(p) { return !!(p.scan && p.scan.v === 'risk'); }
+    function trustedOk(p) { return isTrusted(p) && !isRisk(p); }
+    function riskRank(p) { var v = p.scan && p.scan.v; return v === 'risk' ? 2 : v === 'warn' ? 1 : 0; }
     function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+    /* a card with some text about what the plugin does sorts above an undescribed one */
+    function described(p) { return p.descr || p.adescr || p.about ? 1 : 0; }
+    /* a probed url that did not answer 200 sorts last, trusted or not (same as the build's sort_key) */
+    function dead(p) { return p.probe && p.probe.http !== 200 ? 1 : 0; }
     function byTrust(x, y) {
-        return cmp(isTrusted(y) ? 1 : 0, isTrusted(x) ? 1 : 0) || cmp(y.stars || 0, x.stars || 0) ||
+        return cmp(dead(x), dead(y)) || cmp(trustedOk(y) ? 1 : 0, trustedOk(x) ? 1 : 0) || cmp(riskRank(x), riskRank(y)) || cmp(described(y), described(x)) || cmp(y.stars || 0, x.stars || 0) ||
             cmp(y.updated || y.pushed || '', x.updated || x.pushed || '') ||
             cmp(x.owner_created || '9999', y.owner_created || '9999') || cmp(x.name.toLowerCase(), y.name.toLowerCase());
     }
@@ -818,42 +1117,54 @@
 
     function planRows(state) {
         var s = settings(), c = cache(), inst = installedMap(), nw = newIdsMap();
-        var full = buildCatalog(), all = full.filter(function (p) { return !(s.hide_github && p.found); });
+        /* installed plugins stay visible (in «Установленные») even when hidden here, so they can still be removed */
+        var full = buildCatalog(), all = full.filter(function (p) { return !(s.hide_github && p.found) && !(s.hide_risk && isRisk(p)); });
         /* установлено через стандартный раздел «Расширения» (или CUB), а в каталоге хаба нет — всё равно показываем */
         var known = {}, seen = {};
-        full.forEach(function (p) { known[p.id] = 1; (p.mirrors || []).forEach(function (u) { known[keyOf(u)] = 1; }); });
+        full.forEach(function (p) { known[p.id] = 1; known[keyOf(p.url)] = 1; (p.mirrors || []).forEach(function (u) { known[keyOf(u)] = 1; }); });
         Object.keys(inst).forEach(function (k) {
             var v = inst[k];
-            if (known[k] || seen[v.url]) return;
+            if (known[k] || seen[v.url] || v === inst[keyOf(HUB_URL)]) return;   /* the hub itself, under whatever URL it runs from */
             seen[v.url] = 1;
             var a = (v.local && v.local.author) || (v.cub && v.cub.author) || '';
             full.push({ id: k, name: v.name || (v.url.split('/').pop() || v.url).replace(/\.js.*$/, ''), url: v.url, author: a === '@hub' ? '' : a,
                 descr: 'Установлен через стандартный раздел «Расширения»; в каталоге хаба его нет.', group: 'Установленные', sources: ['Lampa'],
                 domain: v.url.split('/')[2] || '' });
         });
-        var ctx = { inst: inst, nw: nw, all: full };
+        var ctx = { inst: inst, nw: nw, all: full, it: instDates() };
         var plug = function (p) { return pluginCard(p, ctx); };
         var when = c.ts ? new Date(c.ts).toISOString().slice(0, 10) : (SEED && SEED.generated) || '—';
-        var instList = full.filter(function (p) { return inst[p.id]; });
+        /* broken first (failed to load in Lampa, blocked, or the live check failed), then newest installed first */
+        var broken = function (p) {
+            var v = inst[p.id], st = statFresh(p.url);
+            return loadFailed(p.url) || loadFailed(v.url) || isBlocked(p.url) || !!(st && st.ok === 0) ? 1 : 0;
+        };
+        var instList = full.filter(function (p) { return inst[p.id]; }).sort(function (x, y) { return cmp(broken(y), broken(x)) || (inst[y.id].ord || 0) - (inst[x.id].ord || 0); });
         var fresh = all.filter(function (p) { return p.updated && !p.found; }).sort(function (x, y) { return x.updated < y.updated ? 1 : -1; }).slice(0, 40);
         var hist = history().slice(0, 60);
         var popular = all.filter(function (p) { return p.popular && !p.found; });
         /* всё найденное автопоиском — одним рядом; в своих категориях они тоже остаются (если не скрыты в настройках) */
-        var ghFound = full.filter(function (p) { return p.found; }).sort(byTrust);
+        var ghFound = full.filter(function (p) { return p.found && !(s.hide_risk && isRisk(p)); }).sort(byTrust);
         var cats = catRows(all, ctx);
 
         var actions = [
-            { title: 'Поиск', sub: state.q ? 'сейчас: «' + state.q + '» — нажмите, чтобы изменить' : 'по названию, описанию, автору', run: function () { page.search(all); } },
+            { title: 'Поиск', sub: state.q ? 'сейчас: «' + state.q + '» — нажмите, чтобы изменить' : 'по названию, описанию, автору, категории', run: function () { page.search(all); } },
             { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
             { id: 'refresh', title: 'Обновить каталог', sub: 'магазины + автопоиск в GitHub · обновлён ' + when, run: function () { runRefresh(); } },
+            { title: 'Категории', sub: 'перейти к ряду', run: function () { page.pickRow(); } },
             { title: 'Источники', sub: 'какие магазины доступны', run: function () { showSources(pageToggle); } },
             { title: 'Настройки', sub: 'автопоиск, обновление, свои магазины', run: function () { showSettings(function () { if (page) { page.rebuild(); } }); } }
         ];
         var rows = [{ id: 'actions', title: 'Хаб расширений', count: all.length + ' расширений без дублей', items: actions, build: actionCard }];
         if (state.q) {
             var q = state.q.toLowerCase();
-            var res = all.filter(function (p) { return [p.name, p.descr, p.author, p.url, (p.alt_names || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0; });
-            rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length ? res.length + ' найдено' : 'ничего не найдено', items: res, build: plug });
+            var res = all.filter(function (p) {
+                return [p.name, p.descr, p.adescr, p.about, p.group, p.author, p.url, (p.alt_names || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
+            });
+            /* first card: a way back to the whole catalog (Back does the same) */
+            rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length ? res.length + ' найдено' : 'ничего не найдено', items: [{ reset: true }].concat(res), build: function (p) {
+                return p.reset ? actionCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);
+            } });
         }
         /* первой карточкой — «Добавить по адресу»; строка есть всегда, даже когда ничего не установлено */
         rows.push({ id: 'inst', title: 'Установленные', count: instList.length, items: [{ add: true }].concat(instList), build: function (p) {
@@ -887,25 +1198,43 @@
         };
         P.fill = function (keepId, keepIdx) {
             P.clear();
-            var plan = planRows(P.state), at = 0;
+            var plan = planRows(P.state), at = 0, found = false;
+            plan.forEach(function (def, i) { if (def.id === keepId) { at = i; found = true; } });
             plan.forEach(function (def, i) {
-                if (def.id === keepId) at = i;
-                var r = makeRow(def, i);
+                var r = makeRow(def, i, i < 3 || Math.abs(i - at) <= 2);
                 P.scroll.body(true).appendChild(r.html[0]);
                 P.rows.push(r);
             });
             P.active = at;
-            if (P.rows[at] && keepIdx) P.rows[at].focusAt(keepIdx);
+            if (P.rows[at] && keepIdx && found) P.rows[at].focusAt(keepIdx);
+            /* the remaining rows get their first cards in the background, one row per tick:
+               the page shows at once, and touch/mouse scrolling (which does not move P.active) never meets an empty row */
+            var gen = P.gen = (P.gen || 0) + 1;
+            (function bg(i) {
+                while (i < P.rows.length && P.rows[i].shown) i++;
+                if (i >= P.rows.length) return;
+                setTimeout(function () { if (page === P && P.gen === gen) { P.rows[i].ensure(); bg(i + 1); } }, 60);
+            })(0);
         };
-        P.rebuild = function () {
+        /* soft: background refresh — redraw, but take focus only if the hub page has it (not an open card/menu) */
+        P.rebuild = function (soft) {
             var cur = P.rows[P.active];
             P.fill(cur && cur.def.id, cur ? cur.active : 0);
-            P.toggle();
+            var en = soft && Lampa.Controller.enabled && Lampa.Controller.enabled();
+            if (!soft || (en && /^lampa_hub/.test(en.name || ''))) P.toggle();
         };
+        /* fill the row in focus and its neighbours, so scrolling down never shows an empty row */
+        P.prefill = function (i) { for (var j = Math.max(0, i - 1); j <= i + 2 && j < P.rows.length; j++) P.rows[j].ensure(); };
         P.down = function () { if (P.active < P.rows.length - 1) { P.active++; P.rows[P.active].toggle(); } };
         P.up = function () { if (P.active > 0) { P.active--; P.rows[P.active].toggle(); } };
         P.jump = function (id) {
             for (var i = 0; i < P.rows.length; i++) if (P.rows[i].def.id === id) { P.active = i; P.rows[i].toggle(); return; }
+        };
+        P.pickRow = function () {
+            var items = P.rows.filter(function (r) { return r.def.id !== 'actions'; }).map(function (r) {
+                return { title: r.def.title, subtitle: r.def.count ? String(r.def.count) : '', id: r.def.id };
+            });
+            Lampa.Select.show({ title: 'Категории', items: items, onBack: function () { P.toggle(); }, onSelect: function (a) { P.jump(a.id); } });
         };
         P.toggle = function () {
             Lampa.Controller.add('lampa_hub', {
@@ -917,11 +1246,15 @@
             });
             Lampa.Controller.toggle('lampa_hub');
         };
+        P.clearSearch = function () { P.state.q = ''; P.fill('actions', 0); P.toggle(); };
         P.search = function () {
             Lampa.Input.edit({ title: 'Поиск плагина', value: P.state.q || '', free: true, nosave: true }, function (v) {
                 P.state.q = (v || '').trim();
                 P.fill('actions', 0); P.toggle();
-                if (P.state.q) P.jump('search');
+                if (!P.state.q) return;
+                /* focus the first hit, not the «Сбросить поиск» card before it */
+                P.rows.forEach(function (r) { if (r.def.id === 'search' && r.def.items.length > 1) r.focusAt(1); });
+                P.jump('search');
             });
         };
         P.addByUrl = function () {
@@ -932,6 +1265,9 @@
             });
         };
         P.close = function () {
+            /* the hub reopens on the same row and card (a search result row is not kept) */
+            var cur = P.rows[P.active];
+            lastPos = cur && cur.def.id !== 'search' ? { id: cur.def.id, idx: cur.active } : null;
             P.clear();
             try { P.scroll.destroy(); } catch (e) { /* ignore */ }
             P.html.remove();
@@ -940,7 +1276,7 @@
             Lampa.Controller.toggle(prev);
         };
 
-        P.fill('actions', 0);
+        P.fill(lastPos ? lastPos.id : 'actions', lastPos ? lastPos.idx : 0);
         $('body').addClass('ambience--enable').append(P.html);
         /* без этого у скролла страницы нет высоты и «вниз» не прокручивает к нижним категориям */
         try { Lampa.Layer.update(P.html); } catch (e) { /* ignore */ }
@@ -948,7 +1284,13 @@
         try { Lampa.Account.Api.plugins(function () { if (page === P) { dirty(); refreshCards(); } }); } catch (e) { /* not logged in */ }
     }
 
-    function showMain() { openPage(); }
+    function showMain() {
+        if (seedState === 2) return openPage();
+        /* the catalog may take a while: if the user has moved on meanwhile (player, another screen), don't pop up over it */
+        var was = ctlName();
+        withSeed(function () { if (ctlName() === was && !page) openPage(); });
+    }
+    function ctlName() { try { return Lampa.Controller.enabled().name; } catch (e) { return ''; } }
 
     /* ---- карточка плагина: блоки-«селекторы», чтобы пультом можно было прокрутить длинное содержимое ---- */
     var SCAN_SHORT = { ok: '✓ Код проверен', warn: '! Есть замечания', risk: '✕ Подозрительно' };
@@ -956,19 +1298,31 @@
     var SCAN_TXT = {
         miner: 'похоже на майнер', stealer: 'читает данные аккаунта/пароли и обращается к чужим адресам', eval: 'eval / динамически исполняемый код',
         obf: 'обфусцированный код — прочитать нельзя', cookie: 'работает с cookie', beacon: 'отправляет данные через sendBeacon', write: 'document.write',
-        ipurl: 'обращается к серверам по IP-адресу', loader: 'подгружает другие скрипты', http: 'ставится по http — без шифрования'
+        ipurl: 'обращается к серверам по IP-адресу', loader: 'подгружает другие скрипты', http: 'ставится по http — без шифрования',
+        tracker: 'счётчики/аналитика (Google Analytics, Яндекс.Метрика…)', proxy: 'ходит через публичный CORS-прокси'
     };
-    var SCAN_HEAD = { ok: ['✓ Проверка кода: замечаний нет', 'ok'], warn: ['! Проверка кода: есть замечания', 'warn'], risk: ['✕ Проверка кода: подозрительно', 'risk'] };
-    function fav(host) {
-        var i = el('img', 'hub-fav'); i.onerror = function () { i.style.display = 'none'; }; i.src = FAV + encodeURIComponent(host); return i;
+    var SCAN_HEAD = { ok: ['✓ Проверка кода: замечаний нет', 'ok'], warn: ['! Проверка кода: есть замечания', 'warn'], risk: ['✕ Проверка кода: подозрительно', 'risk'],
+        info: ['✓ Проверка кода: замечаний нет, есть заметки к сведению', 'ok'] };
+    /* lazy: a list to put [img, src] into instead of loading now (cards load it when visible) */
+    function fav(host, lazy) {
+        var i = el('img', 'hub-fav'), u = FAV + encodeURIComponent(host); i.onerror = function () { i.style.display = 'none'; };
+        if (lazy) lazy.push([i, u]); else i.src = u;
+        return i;
     }
     function kv(k, v) { if (v == null || v === '') return null; var d = el('div', 'hub-rd__l'); d.appendChild(el('span', 'hub-rd__k', k + ': ')); d.appendChild(document.createTextNode(v + '')); return d; }
     function block(title, rows) {
         rows = rows.filter(Boolean);
         if (!rows.length) return null;
-        var d = el('div', 'hub-rd selector');
+        /* a multi-line text (textNode) is one selector per paragraph / item, so a TV remote can scroll through a text taller
+           than the window; the other rows of such a block then get a selector each (no selector nested in another) */
+        var rowsSel = rows.some(function (r) { return typeof r !== 'string' && r.querySelector && r.querySelector('.selector'); });
+        var d = el('div', 'hub-rd' + (rowsSel ? ' hub-rd--rows' : ' selector'));
         if (title) d.appendChild(el('div', 'hub-rd__t', title));
-        rows.forEach(function (r) { d.appendChild(typeof r === 'string' ? el('div', 'hub-rd__l', r) : r); });
+        rows.forEach(function (r) {
+            var n = typeof r === 'string' ? el('div', 'hub-rd__l', r) : r;
+            if (rowsSel && !n.querySelector('.selector') && !/(^| )selector( |$)/.test(n.className)) n.className += ' selector';
+            d.appendChild(n);
+        });
         return d;
     }
     function ageOf(d) {
@@ -976,13 +1330,32 @@
         var y = (Date.now() - new Date(d).getTime()) / 31557600000;
         return d + (y >= 1 ? ' (' + Math.floor(y) + ' л.)' : ' (< года)');
     }
+    function seedEntry(id) {
+        var a = SEED && SEED.plugins || [];
+        for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i];
+        return null;
+    }
+    /* says what exactly was checked and when: the script at p.url as the build downloaded it, and whether this device has seen other code since */
     function scanBlock(p) {
-        var sc = p.scan;
-        if (!sc) return block('Проверка кода', ['Не проверялся: сборка не смогла скачать скрипт.']);
-        var h = SCAN_HEAD[sc.v] || SCAN_HEAD.ok, rows = [];
+        var sc = p.scan, se = seedEntry(p.id), pr = (se && se.probe) || p.probe || {};
+        if (!sc) {
+            var why = (p.sources || []).indexOf('Lampa') >= 0 ? 'плагина нет в каталоге хаба (установлен через стандартный раздел), сборка его не скачивала.'
+                : !se ? 'плагин появился после сборки каталога (найден на устройстве), сборка его ещё не скачивала.'
+                : 'сборка не смогла скачать скрипт' + (pr.http ? ' (HTTP ' + pr.http + ')' : '') + (pr.checked ? ', ' + pr.checked : '') + '.';
+            return block('Проверка кода', ['Не проверялся: ' + why]);
+        }
+        /* v='ok' can still carry info-level codes (e.g. proxy): say they are notes, not «no findings» */
+        var h = (sc.v === 'ok' || !SCAN_HEAD[sc.v]) && (sc.f || []).length ? SCAN_HEAD.info : SCAN_HEAD[sc.v] || SCAN_HEAD.ok, rows = [], sig = p.sig || (se && se.sig), seen = sigAll()[p.id];
         var t = el('div', 'hub-rd__l hub-flag--' + h[1], h[0]); rows.push(t);
         (sc.f || []).forEach(function (c) { rows.push('• ' + (SCAN_TXT[c] || c)); });
         if (sc.h && sc.h.length) rows.push(kv('Внешние адреса в коде' + (sc.n > sc.h.length ? ' (' + sc.n + ', первые ' + sc.h.length + ')' : ''), sc.h.join(', ')));
+        rows.push(kv('Проверен скрипт', p.url + ' — скачан сборкой ' + (pr.checked || (SEED && SEED.generated) || '?')));
+        if (sig && sig.h) rows.push(kv('Проверенная версия', 'хеш ' + sig.h + (sig.c ? ', коммит ' + (sig.c + '').slice(0, 7) : '')));
+        if (sig && sig.h && seen && seen.h) {
+            rows.push(seen.h === sig.h ? kv('На этом устройстве', 'тот же код (' + new Date(seen.t).toISOString().slice(0, 10) + ')')
+                : el('div', 'hub-rd__l hub-flag--warn', '! Код по этому адресу изменился после проверки: сейчас хеш ' + seen.h + ' (' +
+                    new Date(seen.t).toISOString().slice(0, 10) + '). Проверка относится к прежней версии.'));
+        }
         rows.push(el('div', 'hub-rd__l hub-rd__note', 'Автоматический поиск подозрительных приёмов при сборке каталога. Это не гарантия безопасности — только то, что нашлось по шаблонам.'));
         return block('Проверка кода', rows);
     }
@@ -993,19 +1366,26 @@
             p.archived ? el('div', 'hub-rd__l hub-flag--warn', '! Репозиторий в архиве — не поддерживается') : null,
             kv('Открытых issues', p.issues), kv('Автор', own + (p.owner_type ? ' (' + (p.owner_type === 'Organization' ? 'организация' : 'пользователь') + ')' : '')),
             kv('Подписчиков у автора', p.owner_followers), kv('Репозиториев у автора', p.owner_repos), kv('Аккаунт создан', ageOf(p.owner_created)),
-            kv('Репозиторий создан', ageOf(p.created)), kv('Последний коммит', p.pushed), kv('Темы', (p.topics || []).join(', ')), kv('Ссылка', p.homepage)]);
+            kv('Репозиторий создан', ageOf(p.created)), kv('Последний коммит', p.pushed), kv('Ссылка', p.homepage)]);
     }
 
     /* README: разбор Markdown в DOM только через createElement/textContent — без HTML, ссылок, картинок и скриптов */
-    function mdInline(t) {
-        var f = document.createDocumentFragment(), re = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]*\)|<[^>]+>)/g, last = 0, m;
-        t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    /* plain: a plain-text field (header comment), where '<id>' is text, not an HTML tag to drop */
+    /* plain: only `code` and **bold** are markup; '*.js', '__init__' and '<id>' stay as written, a [link](url) keeps its url */
+    function mdInline(t, plain) {
+        var f = document.createDocumentFragment(), last = 0, m,
+            re = plain ? /(\*\*[^*\s][^*]*\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g : /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]*\)|<[^>]+>)/g;
+        if (!plain) t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+        t = t.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
         while ((m = re.exec(t))) {
             if (m.index > last) f.appendChild(document.createTextNode(t.slice(last, m.index)));
             var x = m[0];
-            if (x.charAt(0) === '<') { /* HTML-теги выкидываем */ }
+            if (x.charAt(0) === '<') { if (plain) f.appendChild(document.createTextNode(x)); /* иначе HTML-теги выкидываем */ }
             else if (x.charAt(0) === '`') f.appendChild(el('code', '', x.slice(1, -1)));
-            else if (x.charAt(0) === '[') f.appendChild(el('span', 'hub-md__a', x.slice(1, x.indexOf(']('))));
+            else if (x.charAt(0) === '[') {
+                f.appendChild(el('span', 'hub-md__a', x.slice(1, x.indexOf(']('))));
+                if (plain) f.appendChild(document.createTextNode(' (' + x.slice(x.indexOf('](') + 2, -1) + ')'));
+            }
             else if (x.slice(0, 2) === '**' || x.slice(0, 2) === '__') f.appendChild(el('strong', '', x.slice(2, -2)));
             else f.appendChild(el('em', '', x.slice(1, -1)));
             last = m.index + x.length;
@@ -1013,22 +1393,47 @@
         if (last < t.length) f.appendChild(document.createTextNode(t.slice(last)));
         return f;
     }
-    function mdBlocks(md) {
-        md = (md + '').replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
-        var out = [], para = [], code = null;
-        function flush() { if (para.length) { var t = para.join(' ').trim(); if (t) out.push({ k: 'p', t: t }); para = []; } }
+    /* plain: a plain-text field (header comment, auto / lampaguide description), not Markdown: its single line breaks are
+       kept (a wrapped line, starting lowercase or after ',', joins the previous one; an indented one continues a list item),
+       a short 'Label:' line is a heading and '=====' rules are dropped */
+    function mdBlocks(md, plain) {
+        md = (md + '').replace(/\r/g, '');
+        if (!plain) md = md.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');  /* plain text is text: kept */
+        var out = [], para = [], code = null, ctx = null;   /* ctx (plain): the previous line was 'p' text or an 'li' item */
+        var ind0 = [];  /* plain: indents of the open list levels; a list's first item is level 0 however far it is indented */
+        function flush() { if (para.length) { var t = para.join(plain ? '\n' : ' ').trim(); if (t) out.push({ k: 'p', t: t }); para = []; } }
         md.split('\n').forEach(function (ln) {
+            var was = ctx; ctx = null;
             if (/^\s*(```|~~~)/.test(ln)) { if (code) { out.push({ k: 'code', t: code.join('\n') }); code = null; } else { flush(); code = []; } return; }
             if (code) { code.push(ln); return; }
             var h = ln.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
             if (h) { flush(); if (h[2].trim()) out.push({ k: 'h', l: Math.min(h[1].length, 3), t: h[2].trim() }); return; }
-            var li = ln.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
-            if (li) { flush(); out.push({ k: 'li', d: Math.min(Math.floor(li[1].replace(/\t/g, '    ').length / 2), 3), n: /\d/.test(li[2]) ? li[2] : '•', t: li[3] }); return; }
+            var li = ln.match(/^(\s*)([-*+\u2022]|\d+[.)])\s+(.*)$/);
+            if (li) {
+                var ind = li[1].replace(/\t/g, '    ').length, dep = Math.floor(ind / 2);
+                if (plain) {
+                    if (was !== 'li') ind0 = [];  /* a heading, paragraph or blank line ended the previous list */
+                    while (ind0.length && ind0[ind0.length - 1] > ind) ind0.pop();
+                    if (!ind0.length || ind0[ind0.length - 1] < ind) ind0.push(ind);
+                    dep = ind0.length - 1;
+                }
+                flush(); out.push({ k: 'li', d: Math.min(dep, 3), n: /\d/.test(li[2]) ? li[2] : '•', t: li[3] });
+                ctx = 'li'; return;
+            }
             if (/^\s*>/.test(ln)) { flush(); out.push({ k: 'q', t: ln.replace(/^\s*>\s?/, '') }); return; }
             if (/^\s*\|?[\s:-]+\|[\s|:-]*$/.test(ln)) return;
             if (/^\s*\|.*\|\s*$/.test(ln)) { flush(); out.push({ k: 'row', t: ln.replace(/^\s*\||\|\s*$/g, '').split('|').map(function (c) { return c.trim(); }).join('  ·  ') }); return; }
-            if (!ln.trim() || /^\s*(?:[-*_]\s*){3,}$/.test(ln)) { flush(); return; }
-            para.push(ln.trim());
+            if (!ln.trim() || /^\s*(?:[-*_]\s*){3,}$/.test(ln) || (plain && /^\s*(?:[=~#*_-]\s*){3,}$/.test(ln))) { flush(); return; }
+            var t = ln.trim();
+            if (plain) {
+                var last = was === 'li' ? out[out.length - 1] : null, prev = last ? last.t : para[para.length - 1] || '';
+                var wrap = /^[a-z\u0430-\u044f\u0451(]/.test(t) || /[,(\-\u2013\u2014]$/.test(prev);
+                if (last && (wrap || /^\s/.test(ln))) { last.t += ' ' + t; ctx = 'li'; return; }
+                if (was === 'p' && wrap) { para[para.length - 1] += ' ' + t; ctx = 'p'; return; }
+                if (t.length <= 40 && /^[^:]+:$/.test(t)) { flush(); out.push({ k: 'h', l: 3, t: t.slice(0, -1) }); return; }
+                ctx = 'p';
+            }
+            para.push(t);
         });
         flush();
         if (code && code.length) out.push({ k: 'code', t: code.join('\n') });
@@ -1037,21 +1442,51 @@
 
     /* README прямо в окне плагина: текст грузится асинхронно (jsDelivr), кладётся блоками-«селекторами» и кешируется на сессию */
     var RD_CACHE = {};
+    /* GitHub-style heading anchor: lower case, punctuation dropped, spaces to '-' */
+    function mdSlug(t) { return (t + '').toLowerCase().trim().replace(/[^a-z0-9\u0400-\u04ff _-]/g, '').replace(/ /g, '-'); }
+    /* p.rd_anchor (a slug or the heading text): only the plugin's own section of a shared README, from that heading to the next one of the same or higher level */
+    function rdSection(bl, anchor) {
+        var a = mdSlug((anchor + '').replace(/^#/, '')), at = -1, i;
+        for (i = 0; i < bl.length && at < 0; i++) if (bl[i].k === 'h' && mdSlug(bl[i].t) === a) at = i;
+        if (at < 0) return null;
+        for (i = at + 1; i < bl.length; i++) if (bl[i].k === 'h' && bl[i].l <= bl[at].l) break;
+        return { blocks: bl.slice(at, i), slug: a };
+    }
+    /* one parsed Markdown block (mdBlocks) as a DOM node */
+    function mdNode(b, plain) {
+        var t = b.t.length > 1500 ? b.t.slice(0, 1499) + '…' : b.t, d;
+        if (b.k === 'h') d = el('div', 'hub-md__i hub-md__h' + b.l);
+        else if (b.k === 'li') { d = el('div', 'hub-md__i hub-md__li'); d.style.marginLeft = (b.d * 1.2) + 'em'; d.appendChild(el('span', 'hub-md__n', b.n + ' ')); }
+        else d = el('div', 'hub-md__i hub-md__' + b.k);
+        if (b.k === 'code') d.textContent = t; else d.appendChild(mdInline(t, plain));
+        return d;
+    }
+    /* a description text in the plugin window (own / auto / header comment / lampaguide): a one-line text stays one plain line
+       as before, a multi-line one gets paragraphs, lists, headings and inline code through the README parser (text nodes only) */
+    function textNode(txt, label) {
+        txt = (txt == null ? '' : txt + '').replace(/\r/g, '');
+        var multi = txt.trim().indexOf('\n') >= 0, d = el('div', 'hub-rd__l hub-rd__full' + (multi ? ' hub-md hub-md--text' : ''));
+        if (label) d.appendChild(el('span', 'hub-dlabel', label));
+        if (!multi) d.appendChild(document.createTextNode(txt));
+        /* a 'Описание:' heading inside the text repeats the block title — dropped */
+        else mdBlocks(txt, true).forEach(function (b) {
+            if (b.k === 'h' && /^(описание|опис|description)$/i.test(b.t.trim())) return;
+            var n = mdNode(b, true); n.className += ' selector'; d.appendChild(n);
+        });
+        return d;
+    }
     function readmeNodes(txt, p) {
-        var box = el('div', 'hub-rd hub-md'), n = 0, size = 0;
-        box.appendChild(el('div', 'hub-rd__t', 'README'));
-        mdBlocks(txt).forEach(function (b) {
+        var box = el('div', 'hub-rd hub-md'), n = 0, size = 0, bl = mdBlocks(txt), sec = p.rd_anchor ? rdSection(bl, p.rd_anchor) : null;
+        box.appendChild(el('div', 'hub-rd__t', sec ? 'README (раздел плагина)' : 'README'));
+        (sec ? sec.blocks : bl).forEach(function (b) {
             if (n > 250 || size > 24000) return;
-            var t = b.t.length > 1500 ? b.t.slice(0, 1499) + '…' : b.t, d;
-            if (b.k === 'h') d = el('div', 'hub-md__i hub-md__h' + b.l);
-            else if (b.k === 'li') { d = el('div', 'hub-md__i hub-md__li'); d.style.marginLeft = (b.d * 1.2) + 'em'; d.appendChild(el('span', 'hub-md__n', b.n + ' ')); }
-            else d = el('div', 'hub-md__i hub-md__' + b.k);
-            if (b.k === 'code') d.textContent = t; else d.appendChild(mdInline(t));
+            var d = mdNode(b);
             d.className += ' selector';
-            box.appendChild(d); n++; size += t.length;
+            box.appendChild(d); n++; size += Math.min(b.t.length, 1500);
         });
         if (!n) box.appendChild(el('div', 'hub-rd__l', 'README пустой или не содержит текста.'));
-        else box.appendChild(el('div', 'hub-rd__l hub-rd__note', 'Показан текст README (без картинок и ссылок). Полный — ' + (p.homepage || p.repo) + '.'));
+        else box.appendChild(el('div', 'hub-rd__l hub-rd__note', 'Показан текст README (без картинок и ссылок). Полный — ' +
+            (sec && p.repo ? 'https://github.com/' + p.repo + '#' + sec.slug : (p.homepage || p.repo)) + '.'));
         return [box];
     }
     function loadReadme(p, done) {
@@ -1071,54 +1506,87 @@
         }
         /* закрыть диалог сразу и обновить карточку на месте: без перерисовки страницы */
         function finish() { Lampa.Modal.close(); setTimeout(function () { refreshCards(); syncReload(); back && back(); }, 30); }
-        if (!inst) btn('Установить', function () { install(p, finish); });
+        if (!inst) { if (!isBlocked(p.url)) btn('Установить', function () { install(p, finish); }); }
         else {
             btn(inst.status ? 'Выключить' : 'Включить', function () { toggle(p, finish); });
             if (inst.local) btn('Удалить', function () { uninstall(p, finish); });
         }
         btn('Копировать адрес', function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } });
         html.append(btns);
+        if (isBlocked(p.url)) html.append(el('div', 'hub-rd__note hub-rd__l', 'Lampa не загружает плагины с этого адреса (чёрный список Lampa), поэтому установить его нельзя.'));
         if (inst && inst.cub && !inst.local) html.append(el('div', 'hub-rd__note hub-rd__l', 'Установлен через CUB — как и в оригинальном списке, его можно только включать и выключать; удалить — на cub.best.'));
 
+        /* detail-only fields come from details.json: the window opens at once and those rows are filled when it arrives */
+        var hasDet = detState === 2, opened = false;
+        if (hasDet) applyDetails(p);
         var st = statFresh(p.url), trusted = isTrusted(p);
         var src = el('div', 'hub-rd__l'); src.appendChild(fav(p.domain || (p.url.split('/')[2] || ''))); src.appendChild(document.createTextNode(p.domain || p.url));
-        var tr = trusted ? el('div', 'hub-rd__l hub-flag--ok', '✔ Доверенный источник: плагин есть в ' + (p.sources || []).filter(function (x) { return TRUSTED.indexOf(x) >= 0; }).join(', '))
+        var trSrc = (p.sources || []).filter(function (x) { return TRUSTED.indexOf(x) >= 0; }).join(', ');
+        var tr = trusted && isRisk(p) ? el('div', 'hub-rd__l hub-flag--risk', 'Есть в доверенных источниках (' + trSrc + '), но проверка кода нашла подозрительное')
+            : trusted ? el('div', 'hub-rd__l hub-flag--ok', '✔ Доверенный источник: плагин есть в ' + trSrc)
             : el('div', 'hub-rd__l', 'Не из доверенных источников' + (p.found ? ' — найден автопоиском в GitHub' : ''));
-        var slot = $('<div class="hub-rdslot"></div>');
+        var slot = $('<div class="hub-rdslot"></div>'), gslot = $('<div class="hub-ghslot"></div>'), gb = githubBlock(p);
+        if (gb) gslot.append(gb);
+        /* live load check: in the window it runs for any plugin (cards of not installed ones show the build probe) */
+        var stRow = el('div', 'hub-rd__l'), stVal = document.createTextNode(st ? st.code + ' · ' + st.txt : 'проверяю…');
+        stRow.appendChild(el('span', 'hub-rd__k', 'Проверка загрузки: ')); stRow.appendChild(stVal);
+        if (!st) statCheck(p.url, p.probe, function (r) { stVal.nodeValue = r.code + ' · ' + r.txt; }, p);
+        /* blocks added after Modal.open: Lampa bound hover:focus only to the content it was opened with */
+        function late(node) {
+            if (!opened) return;
+            /* кнопки остаются на месте (Modal.update пересоздал бы содержимое и потерял бы их обработчики): подключаем только новые блоки */
+            try {
+                if (!document.body.contains(node[0])) return;
+                node.find('.selector').on('hover:focus', function (e) { Lampa.Modal.scroll().update($(e.target)); });
+                /* no argument: Modal refocuses its last focused element (or the first button);
+                   toggle(true) made Lampa call Navigator.focus(true) and focus vanished */
+                Lampa.Modal.toggle();
+            } catch (e) { /* закрыто */ }
+        }
         function fill(txt) {
             slot.empty();
             if (txt == null) slot.append(block('README', ['Не удалось загрузить README (' + p.rd + ').']));
             else readmeNodes(txt, p).forEach(function (n) { slot.append(n); });
         }
+        /* lampaguide feature list: detail-only (details.json), so it may arrive after the window opened */
+        var lslot = $('<div class="hub-lslot"></div>');
+        function ldescr() { lslot.empty(); if (p.ldescr) lslot.append(block('Возможности (lampaguide)', [textNode(p.ldescr)])); }
+        ldescr();
+        /* the plugin's own picture (p.img) large, so a TV shows what is on it; the shared repo cover stays small */
+        var pic = p.img || p.cover;
+        if (pic) { var im = el('img', 'hub-pic' + (p.img ? ' hub-pic--own' : '')); im.onload = function () { if (im.naturalWidth < 200) im.className = 'hub-pic'; else if (!OBJ_FIT && p.img) im.className += ' hub-pic--nofit'; }; im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im); }; im.src = pic; html.append(im); }
+        var own = p.descr && textNode(p.descr), twin = null, auto = null;
+        /* dsrc 'twin': the text was taken from the original plugin this one copies (descr_from) */
+        if (own && p.dsrc === 'twin') {
+            var dn = p.descr_from && (buildCatalog().filter(function (x) { return x.id === p.descr_from; })[0] || {}).name;
+            twin = el('div', 'hub-rd__l hub-rd__note', 'Описание с оригинала' + (dn ? ': ' + dn : ''));
+        }
+        if (!p.descr && p.adescr) auto = textNode(p.adescr, 'автоописание');
         [
-            block('Описание', [p.descr && el('div', 'hub-rd__l hub-rd__full', p.descr), p.about && p.about !== p.descr && el('div', 'hub-rd__l hub-rd__full', p.about)]),
+            block('Описание', [own, twin, auto, p.about && p.about !== p.descr && textNode(p.about)].concat(hintRows(p))),
+            lslot,
             block('Источник', [src, tr, kv('Адрес', p.url), kv('Зеркала', (p.mirrors || []).join(', ')), kv('Найден в', (p.sources || []).join(', ')),
                 kv('На lampaguide', p.status), kv('Страница', p.page)]),
             scanBlock(p),
-            githubBlock(p),
+            gslot,
             block('Состояние', [kv('Версия', p.version), kv('Обновлён', p.updated), kv('Автор', p.author), kv('Категория', p.group),
+                kv('Теги GitHub', (p.topics || []).map(function (t) { return '#' + t; }).join(' ')),
                 kv('Установка', inst ? (inst.status ? 'установлен, включён' : 'установлен, выключен') + ' (' + where + ')' : 'не установлен'),
-                kv('Проверка загрузки', st ? st.code + ' · ' + st.txt : ''), kv('Размер', pr.size ? Math.round(pr.size / 1024) + ' КБ' : ''),
+                stRow, kv('Размер', pr.size ? Math.round(pr.size / 1024) + ' КБ' : ''),
                 kv('Другие названия', (p.alt_names || []).join(', ')), kv('Проверен в сборке', pr.checked)]),
             hist.length ? block('История', hist.map(function (h) { return h.date + ' — ' + (TYPE_TXT[h.type] || h.type) + (h.version ? ' (v' + h.version + ')' : '') + (h.extra && h.extra.from ? ' ' + h.extra.from + ' → ' + h.extra.to : ''); })) : null
         ].forEach(function (b) { if (b) html.append(b); });
-        if (p.rd) html.append(slot);  /* README длинный — в самом конце */
-        if (p.rd) {
-            if (RD_CACHE[p.rd] != null) fill(RD_CACHE[p.rd]);
+        var rdOn = false;
+        function readme() {
+            if (!p.rd || rdOn) return;
+            rdOn = true;
+            html.append(slot);  /* README длинный — в самом конце */
+            if (RD_CACHE[p.rd] != null) { fill(RD_CACHE[p.rd]); late(slot); }
             else {
                 slot.append(block('README', ['Загружаю README…']));
-                loadReadme(p, function (txt) {
-                    fill(txt);
-                    /* кнопки остаются на месте (Modal.update пересоздал бы содержимое и потерял бы их обработчики): подключаем только новые блоки */
-                    try {
-                        if (!document.body.contains(slot[0])) return;
-                        slot.find('.selector').on('hover:focus', function (e) { Lampa.Modal.scroll().update($(e.target)); });
-                        Lampa.Modal.toggle(true);
-                    } catch (e) { /* закрыто */ }
-                });
+                late(slot);
+                loadReadme(p, function (txt) { fill(txt); late(slot); });
             }
-        }
-        if (p.rd) {
             /* внутри README стрелки вверх/вниз сдвигают фокус примерно на полэкрана, а не на одну строку */
             var halfPage = function (e) {
                 if (!document.body.contains(slot[0])) return document.removeEventListener('keydown', halfPage, true);
@@ -1140,7 +1608,21 @@
             };
             document.addEventListener('keydown', halfPage, true);
         }
+        readme();
         Lampa.Modal.open({ title: p.name, html: html, size: p.rd ? 'large' : 'medium', onBack: function () { Lampa.Modal.close(); setTimeout(function () { back && back(); }, 30); } });
+        opened = true;
+        if (!hasDet) withDetails(function () {
+            /* no entry or the window is already closed: it stays without those rows */
+            if (!applyDetails(p) || !document.body.contains(html[0])) return;
+            var g = githubBlock(p);
+            gslot.empty();
+            if (g) { gslot.append(g); late(gslot); }
+            if (p.ldescr) { ldescr(); late(lslot); }
+            if (p.rd && !rdOn) {
+                try { Lampa.Modal.render().removeClass('modal--medium').addClass('modal--large'); } catch (e) { /* ignore */ }
+                readme();
+            }
+        });
     }
 
     function showSources(back) {
@@ -1151,34 +1633,53 @@
             return { title: st.name, subtitle: state + '\n' + st.url };
         });
         var gh = buildCatalog(), ghn = gh.filter(function (p) { return (p.sources || []).indexOf('github') >= 0; }).length, grn = gh.filter(function (p) { return p.repo; }).length;
-        items.push({ title: 'github', subtitle: 'автопоиск ' + (s.github ? 'вкл' : 'выкл') + ': найдено ' + ghn + ' шт.; исходник на GitHub известен у ' + grn + ' из ' + gh.length +
-            (c.sources.github ? '; ' + new Date(c.sources.github.ts).toISOString().slice(0, 10) : '') + '\nhttps://github.com/search?q=lampa+plugin&type=code' });
+        /* c.sources.github: the last search run (ok, or why it failed) */
+        var gs = c.sources.github, gst = gs ? (gs.ok ? '✓ ' : '✗ ' + (gs.err || 'ошибка') + ', ') + new Date(gs.ts).toISOString().slice(0, 10) + '; ' : '';
+        items.push({ title: 'github', subtitle: gst + 'автопоиск ' + (s.github ? 'вкл' : 'выкл') + ': найдено ' + ghn + ' шт.; исходник на GitHub известен у ' + grn + ' из ' + gh.length +
+            '\nhttps://github.com/search?q=lampa+plugin&type=code' });
         Lampa.Select.show({ title: 'Источники', items: items, onBack: back, onSelect: function () { back(); } });
     }
 
-    function showSettings(back) {
+    function maskToken(t) { t = t + ''; return t.length > 8 ? '••••' + t.slice(-4) : '••••'; }
+    /* sel: the item to keep focus on when the list is shown again after a change */
+    function showSettings(back, sel) {
         var s = settings();
+        /* on/off settings are native checkboxes: toggled in place, the list stays open and keeps focus */
+        var check = function (a) { s[a.k] = !!a.checked; saveSettings(s); };
         var items = [
-            { title: 'Автопоиск в GitHub: ' + (s.github ? 'вкл' : 'выкл'), k: 'github' },
+            { title: 'Автопоиск в GitHub', k: 'github', checkbox: true, checked: !!s.github, onCheck: check },
             { title: 'Автообновление: ' + (s.auto ? 'раз в ' + s.interval + ' ч' : 'выкл'), k: 'auto' },
-            { title: 'GitHub-токен: ' + (s.token ? 'задан' : 'нет (лимит 60 запросов/час)'), k: 'token' },
+            { title: 'GitHub-токен: ' + (s.token ? maskToken(s.token) : 'нет (лимит 60 запросов/час)'), k: 'token',
+                subtitle: 'Лучше fine-grained токен: доступ только к публичным репозиториям (Public repositories, read-only), без прав. ' +
+                    'Токен хранится в настройках Lampa и попадает в её бэкап' },
+            s.token ? { title: 'Удалить токен', k: 'token_del' } : null,
             { title: 'Свой GitHub-запрос: ' + (s.query || 'нет'), subtitle: 'например: topic:lampa-plugin language:JavaScript stars:>2', k: 'query' },
             { title: 'Свой магазин (адрес JSON или store.js)', subtitle: 'Добавлено: ' + (s.stores.length ? s.stores.join(', ') : 'нет'), k: 'store' },
-            { title: 'Очистить свои магазины', k: 'clear' },
-            { title: 'Скрывать найденное в GitHub в общем каталоге: ' + (s.hide_github ? 'да' : 'нет'), k: 'hide' }
-        ];
+            { title: 'Очистить свои магазины', subtitle: 'адреса и всё, что из них загружено', k: 'clear' },
+            { title: 'Скрывать найденное в GitHub в общем каталоге', k: 'hide_github', checkbox: true, checked: !!s.hide_github, onCheck: check },
+            { title: 'Скрывать подозрительные', subtitle: 'плагины, где проверка кода нашла подозрительное; установленные остаются видны', k: 'hide_risk',
+                checkbox: true, checked: !!s.hide_risk, onCheck: check }
+        ].filter(Boolean);
+        items.forEach(function (it) { if (it.k === sel) it.selected = true; });
         Lampa.Select.show({
             title: 'Настройки хаба', items: items, onBack: back,
             onSelect: function (a) {
-                var again = function () { saveSettings(s); setTimeout(function () { showSettings(back); }, 10); };
+                var again = function (k) { saveSettings(s); setTimeout(function () { showSettings(back, k || a.k); }, 10); };
                 var ask = function (title, val, cb) { Lampa.Input.edit({ title: title, value: val || '', free: true, nosave: true }, function (v) { cb(v); again(); }); };
-                if (a.k === 'github') { s.github = !s.github; again(); }
-                else if (a.k === 'auto') { if (!s.auto) s.auto = true; else if (s.interval === 24) s.interval = 6; else if (s.interval === 6) s.interval = 72; else { s.auto = false; s.interval = 24; } again(); }
-                else if (a.k === 'token') ask('GitHub token (read-only, public_repo не нужен)', s.token, function (v) { s.token = (v || '').trim(); });
+                if (a.k === 'auto') { if (!s.auto) s.auto = true; else if (s.interval === 24) s.interval = 6; else if (s.interval === 6) s.interval = 72; else { s.auto = false; s.interval = 24; } again(); }
+                /* the field starts empty, so the token is never shown in clear text; empty input keeps the old one */
+                else if (a.k === 'token') ask('GitHub fine-grained token (только чтение публичных репозиториев)', '', function (v) { v = (v || '').trim(); if (v) s.token = v; });
+                else if (a.k === 'token_del') { s.token = ''; noty('Токен удалён'); again('token'); }
                 else if (a.k === 'query') ask('GitHub search query', s.query, function (v) { s.query = (v || '').trim(); });
-                else if (a.k === 'store') ask('URL магазина', '', function (v) { v = (v || '').trim(); if (validUrl(v) && s.stores.indexOf(v) < 0) s.stores.push(v); });
-                else if (a.k === 'clear') { s.stores = []; again(); }
-                else if (a.k === 'hide') { s.hide_github = !s.hide_github; again(); }
+                else if (a.k === 'store') ask('URL магазина', '', function (v) { v = (v || '').trim(); if (validUrl(v)) { if (s.stores.indexOf(v) < 0) s.stores.push(v); } else if (v) noty('Некорректный адрес'); });
+                else if (a.k === 'clear') {
+                    /* custom stores are numbered by position, so their cached records and status go too */
+                    var c = cache(), re = /^custom\d+$/;
+                    c.raw = c.raw.filter(function (r) { return !re.test(r.source || ''); });
+                    each(c.sources, function (v, n) { if (re.test(n)) delete c.sources[n]; });
+                    saveCache(c);
+                    s.stores = []; again();
+                }
             }
         });
     }
@@ -1189,7 +1690,7 @@
         refresh({ deep: true }, function (err, r) {
             if (err === 'busy') noty('Уже обновляется');
             else if (r) noty('Готово: ' + r.total + ' плагинов, новых ' + r.nNew + ', обновлений версий ' + r.nUpd + ', источников OK ' + r.ok + (r.bad ? ', недоступно ' + r.bad : ''));
-            if (page) page.rebuild();
+            if (page) page.rebuild(true);
         });
     }
 
@@ -1226,10 +1727,27 @@
             if (e.name === 'main') { try { addFolder(e.body); } catch (x) { /* ignore */ } }
         });
         var s = settings(), c = cache();
-        if (s.auto && (!c.ts || Date.now() - c.ts > s.interval * 3600e3)) setTimeout(function () { refresh({}, function () { if (page) page.rebuild(); }); }, 15000);
+        if (s.auto && (!c.ts || Date.now() - c.ts > s.interval * 3600e3)) setTimeout(function () { bgRefresh(3); }, 15000);
     }
 
-    window.lampa_hub = { version: HUB_VERSION, catalog: buildCatalog, refresh: refresh, history: history, open: showMain, key: keyOf };
+    /* Background refresh at start: CI rebuilds the catalog every 6 h, so only a build older than 12 h is worth it,
+       and then only the stores (no GitHub search, no plugin downloads); never while the player is open. */
+    var BG_SEED_AGE = 12 * 3600e3;
+    function seedTime() {   /* generated_at 'YYYY-MM-DDTHH:MM:SSZ', else generated 'YYYY-MM-DD' (UTC midnight); 0 = unknown */
+        var m = SEED && ((SEED.generated_at || SEED.generated || '') + '').match(/^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d))?)?/);
+        return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) : 0;
+    }
+    function playerOpen() { try { return !!(Lampa.Player && Lampa.Player.opened && Lampa.Player.opened()); } catch (e) { return false; } }
+    function bgRefresh(tries) {
+        if (playerOpen()) { if (tries > 0) setTimeout(function () { bgRefresh(tries - 1); }, 600000); return; }
+        withSeed(function () {
+            if (Date.now() - seedTime() < BG_SEED_AGE) return;
+            if (playerOpen()) { if (tries > 0) setTimeout(function () { bgRefresh(tries - 1); }, 600000); return; }
+            refresh({ quiet: true, bg: true }, function () { if (page) page.rebuild(true); });
+        }, true);
+    }
+
+    window.lampa_hub = { version: HUB_VERSION, catalog: function (cb) { if (!cb) return buildCatalog(); withSeed(function () { cb(buildCatalog()); }, true); }, refresh: refresh, history: history, open: showMain, key: keyOf };
 
     /* The 'ready' event can be missed (the hub script is injected late, by the host app's own loader),
        so besides the event also poll appready / Settings, and keep re-adding the folder for a minute. */

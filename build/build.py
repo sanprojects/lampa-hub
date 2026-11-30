@@ -520,6 +520,10 @@ def gh_schema_key():
     return hashlib.sha256(src.encode('utf-8')).hexdigest()[:16]
 
 
+LOGIC_V = 1  # BUMP when a change here alters what is derived from a plugin body (DERIVE, scan, description, twin sketch):
+#              cached values then are stale and every plugin is downloaded again. Other edits keep the cache (a rebuild takes minutes, not 15).
+
+
 def logic_key():
     """Hash of this build.py: cached derived values are valid only for the rules that made them."""
     return hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16]

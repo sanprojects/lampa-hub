@@ -510,6 +510,7 @@
         dirty();
         logEvent('removed', p);
         noty('Удалён: ' + p.name + (v.cub ? '. В CUB он выключен, удалить его оттуда можно на cub.best' : '. Перезагрузите Lampa, чтобы он перестал работать'));
+        if (page) page.rebuild(true);   /* the card leaves «Установленные» at once */
         done && done();
     }
     function toggle(p, done) {
@@ -722,17 +723,6 @@
 
     /* ------------------------------------------------------------------ UI: page in the look of Lampa's official "Расширения" */
     var CSS = '' +
-        '.hub-card .hub-shot,.hub-card .hub-shade{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:1em;pointer-events:none}' +
-        '.hub-card .hub-shot{object-fit:cover;opacity:0;transition:opacity .3s}' +
-        '.hub-card .hub-shot.loaded{opacity:1}' +
-        '.hub-card .hub-shade{display:none;background:linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,.15) 28%,rgba(0,0,0,.78) 52%,rgba(0,0,0,.9) 100%)}' +
-        '.hub-card--pic .hub-shade{display:block}' +
-        '.hub-card--pic .extensions__item-imagebox{background:none!important}' +
-        '.hub-card--pic .extensions__item-icon,.hub-card--pic .extensions__item-letter{display:none}' +
-        '.hub-card--pic .extensions__item-body{text-shadow:0 1px 3px rgba(0,0,0,.9)}' +
-        '.hub-card--pic .extensions__cub{background-color:rgba(0,0,0,.6);text-shadow:0 1px 3px rgba(0,0,0,.9)}' +
-        '.hub-card--pic .extensions__item-author,.hub-card--pic .hub-meta,.hub-card--pic .hub-url{color:#c8c8c8}' +
-        '.hub-card--pic .extensions__item-descr{opacity:.95}' +
         '.hub-card .extensions__item-author{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
         '.hub-card .extensions__item-name{overflow:hidden;text-overflow:ellipsis}' +
         '.hub-card .extensions__item-descr{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:3em;margin-top:.5em;opacity:.8}' +
@@ -854,24 +844,6 @@
             img.onerror = function () { img.style.display = 'none'; };
             lazy.push([img, 'https://avatars.githubusercontent.com/' + encodeURIComponent(o.avatar) + '?s=64']);
             box.appendChild(img);
-        }
-        /* the plugin's own picture (o.img, never the shared repo cover) fills the whole card under a dark gradient that keeps
-           the text readable; until it loads, if it fails or is only a small icon (a 60px flag), the card keeps the usual imagebox look */
-        if (o.img) {
-            var shot = el('img', 'hub-shot'), shade = el('div', 'hub-shade');
-            shot.onerror = function () { [shot, shade].forEach(function (x) { x.parentNode && x.parentNode.removeChild(x); }); };
-            shot.onload = function () {
-                if (shot.naturalWidth < 200) return shot.onerror();
-                if (!OBJ_FIT && shot.parentNode) {  /* no object-fit: the same picture as a cover background keeps its ratio */
-                    var bg = el('div', 'hub-shot loaded');
-                    bg.style.backgroundImage = 'url("' + shot.src.replace(/["\\\n]/g, encodeURIComponent) + '")';
-                    bg.style.backgroundSize = 'cover'; bg.style.backgroundPosition = 'center';
-                    shot.parentNode.replaceChild(bg, shot); shot = bg;
-                } else shot.className += ' loaded';
-                c.className += ' hub-card--pic';
-            };
-            lazy.push([shot, o.img]);
-            c.appendChild(shot); c.appendChild(shade);
         }
         var body = el('div', 'extensions__item-body');
         if (o.badge) body.appendChild(el('div', 'hub-badge hub-badge--' + o.badge[1], o.badge[0]));

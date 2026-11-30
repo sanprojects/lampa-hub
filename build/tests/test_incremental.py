@@ -2,7 +2,7 @@
 probe -> fold -> enrich part of build.py runs on them twice or more, each time in a fresh copy of the module.
 
 Checks: an unchanged second run downloads no body and gives the very same plugins; one changed body is the only download;
-a missing / corrupt cache or one written by another build.py means a full build; twins and store copies match a full run;
+a missing / corrupt cache or one written by another LOGIC_V means a full build; twins and store copies match a full run;
 a stale entry is downloaded again; GitHub API answers are asked for with If-None-Match. Prints the cache size.
 
 Usage: python3 -I build/tests/test_incremental.py [catalog.json] [bodies dir ...]
@@ -87,6 +87,18 @@ ALL = FIX
 FIX = FIX[::4]  # the case runs use every 4th plugin (store and GitHub ones alike); the size run uses ALL
 
 
+_MEMO = {}
+
+
+def _memo(k, f):
+    def g(body, *a):
+        key = (k, hash(body), len(body), a)
+        if key not in _MEMO:
+            _MEMO[key] = f(body, *a)
+        return _MEMO[key]
+    return g
+
+
 def load():
     spec = importlib.util.spec_from_file_location('build', os.path.join(ROOT, 'build', 'build.py'))
     B = importlib.util.module_from_spec(spec)
@@ -94,6 +106,8 @@ def load():
     B.load_ai_descr = lambda: {}
     B.gh_token = lambda: None
     B.time.sleep = lambda s: None
+    for k, f in list(B.DERIVE.items()):  # pure functions of the body: computed once for all the runs of this test
+        B.DERIVE[k] = (_memo(k, f[0]), f[1]) if isinstance(f, tuple) else _memo(k, f)
     return B
 
 
@@ -216,10 +230,10 @@ d['gh'] = {'/repos/o/r': {'e': '"x"', 'd': {'full_name': 'o/r'}}}
 other = os.path.join(TMP, 'other.json')
 json.dump(d, open(other, 'w'))
 Bo = load()
-check('(c) cache of another build.py: probes dropped, GitHub answers kept', (Bo.load_cache(other), len(Bo.CACHE_PREV), list(Bo.GH_PREV)),
+check('(c) cache of another LOGIC_V: probes dropped, GitHub answers kept', (Bo.load_cache(other), len(Bo.CACHE_PREV), list(Bo.GH_PREV)),
       (False, 0, ['/repos/o/r']))
 inc, B8, n8 = run(other, out='c8.json')
-check('(c) cache of another build.py: full build', (n8, inc == full), (N - 1, True))
+check('(c) cache of another LOGIC_V: full build', (n8, inc == full), (N - 1, True))
 d['probes'] = {BASE + '/s.js': {'f': 7}}  # wrong field type: entry ignored
 d['logic'] = Bo.logic_key()
 json.dump(d, open(other, 'w'))

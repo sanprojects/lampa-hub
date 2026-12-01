@@ -808,6 +808,7 @@
         '.hub-prog i{display:block;height:100%;width:0;background:#4caf50;transition:width .3s}' +
         '.hub-act--busy .hub-prog{display:block}' +
         '.hub-act--busy .hub-act__sub{color:#fff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}' +
+        '.hub-side__cap{color:#8D8D8D;font-size:.8em;padding:0 1.1em .3em;text-transform:uppercase;letter-spacing:.06em}' +
         '.hub-sep{height:1px;background:rgba(255,255,255,.1);margin:.7em 1.1em .7em 1.1em}' +
         '.hub-grid{display:flex;flex-wrap:wrap;padding:.6em .6em 2em}' +
         '.hub-grid>.hub-card,.hub-grid>.hub-tile{width:calc(25% - 1.1em);margin:0 1.1em 1.1em 0}' +
@@ -1103,6 +1104,54 @@
         });
     }
 
+    /* tag → regexp over name / description / topics / file name; no lookbehind (old TV browsers): a word starts after a non-letter */
+    var TAGS = [
+        ['Рейтинги и Кинопоиск', 'ratings?|рейтинг|imdb|kinopoisk|кинопоиск|letterboxd|metacritic|rotten'],
+        ['Карточка фильма', 'cardify|карточк|трейлер|trailers?|актёр|актер|persons?|персон'],
+        ['Темы и оформление', 'themes?|тем[аыу]|skins?|стил[иья]|оформлен|дизайн|glass|netflix|apple ?tv|шрифт|fonts?|анимац|animations?|логотип|logos?|постер|posters?'],
+        ['Плеер', 'player|плеер|воспроизвед|playback|качеств|buffer|буфер|\\bhls|timecode|таймкод'],
+        ['Субтитры', 'субтитр|subtitles?|\\bsubs\\b|\\bsrt\\b|opensubtitles'],
+        ['Озвучка и звук', 'озвучк|аудио|audio|дорожк|dubb?|dolby|atmos|звук'],
+        ['Пропуск заставки', 'skip|пропуск|заставк|intro|titles|титры'],
+        ['TorrServer и торренты', 'torrserver|торрсервер|torrents?|торрент|jackett|jacred|prowlarr|rutor|kinozal|rutracker'],
+        ['Lampac', 'lampac|лампак'],
+        ['Парсеры и поиск', 'парсер|parser|поиск|\\bsearch'],
+        ['Онлайн-балансеры', 'online|онлайн|balanser|балансер|rezka|filmix|kodik|collaps|alloha|videocdn|kinopub|vkvideo|stream(?:s|ing)?'],
+        ['Закладки и история', 'закладк|избранн|bookmarks?|favorites?|favourites?|истори|history|продолж|resume|watch ?list|просмотрен'],
+        ['Синхронизация и бэкап', 'синхрон|\\bsync|\\bcub\\b|backup|бэкап|резервн|trakt|simkl'],
+        ['Пульт и управление', 'пульт|remote|клавиш|keyboard|hotkeys?|gamepad|геймпад|мыш[ьи]|mouse|жест|gestures?|навигац|управлен'],
+        ['Каталоги и подборки', 'подборк|коллекц|collections?|каталог|catalog|категор|studios?|студи|жанр|genres?|новинк'],
+        ['IPTV и ТВ', 'iptv|\\bepg\\b|телевид|телеканал|tv ?channels?|плейлист|playlist|m3u'],
+        ['Радио и музыка', 'radio|радио|music|музык|spotify|deezer'],
+        ['Аниме', 'anime|аниме|shikimori|шикимори|myanimelist|\\bmal\\b|yummyanime'],
+        ['Прокси и обход блокировок', 'proxy|прокси|vpn|обход|блокиров|anti ?block'],
+        ['Совместимость с ТВ', 'webos|tizen|android ?tv|smart ?tv|samsung|старых тв|производительн|оптимиз|performance'],
+        ['Jellyfin, Plex, DLNA', 'jellyfin|\\bplex\\b|\\bemby\\b|medi[ao][ _-]?server|медиасервер|dlna|self-hosted'],
+        ['Уведомления и сезоны', 'уведомл|notifications?|календар|calendar|ожидаем|новых серий|new episodes'],
+        ['Статистика', 'статистик|statistics|\\bstats?\\b|аналитик'],
+        ['Telegram и боты', 'telegram|телеграм|discord|\\bbot\\b']
+    ];
+    /* A plugin has one category (group) but any number of tags. A tag is set when its words are in the name, the file name, the
+       topics or the alt names, or in the description's first 220 characters at least twice (one stray word in a long text is not enough).
+       Tags with fewer than TAG_MIN plugins are not shown. */
+    var TAG_MIN = 10, tagRx = null, tagMemo = {};
+    function tagsOf(p) {
+        if (!tagRx) tagRx = TAGS.map(function (t) { return [t[0], new RegExp('(?:^|[^a-zа-яё0-9])(?:' + t[1].replace(/\\b/g, '') + ')', 'i'), new RegExp('(?:^|[^a-zа-яё0-9])(?:' + t[1].replace(/\\b/g, '') + ')', 'gi')]; });
+        var k = p.id || p.url;
+        if (tagMemo[k]) return tagMemo[k];
+        var strong = [p.name, (p.topics || []).join(' '), ((p.url || '').split('/').pop() || '').replace(/\.js.*$/, '').replace(/[_.-]/g, ' '), (p.alt_names || []).join(' ')].join(' ');
+        var weak = (p.descr || p.adescr || '').slice(0, 220);
+        return (tagMemo[k] = tagRx.filter(function (t) { t[2].lastIndex = 0; return t[1].test(strong) || (weak.match(t[2]) || []).length >= 2; }).map(function (t) { return t[0]; }));
+    }
+    function tagRows(all, ctx) {
+        var g = {};
+        all.forEach(function (p) { tagsOf(p).forEach(function (t) { (g[t] = g[t] || []).push(p); }); });
+        return Object.keys(g).filter(function (n) { return g[n].length >= TAG_MIN; }).sort(function (a, b) { return g[b].length - g[a].length; }).map(function (n) {
+            var list = g[n].sort(byTrust);
+            return { id: 'tag:' + n, tag: true, title: n, count: list.length, total: list.length, items: list, build: function (p) { return pluginCard(p, ctx); } };
+        });
+    }
+
     function planRows(state) {
         var s = settings(), c = cache(), inst = installedMap(), nw = newIdsMap();
         /* installed plugins stay visible (in «Установленные») even when hidden here, so they can still be removed */
@@ -1147,7 +1196,7 @@
         if (state.q) {
             var q = state.q.toLowerCase();
             var res = all.filter(function (p) {
-                return [p.name, p.descr, p.adescr, p.about, p.group, p.author, p.url, (p.alt_names || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
+                return [p.name, p.descr, p.adescr, p.about, p.group, p.author, p.url, (p.alt_names || []).join(' '), tagsOf(p).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
             });
             /* first card: a way back to the whole catalog (Back does the same) */
             rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length, total: res.length, empty: 'Ничего не найдено. Попробуйте другое слово или сбросьте поиск.', items: [{ reset: true }].concat(res), build: function (p) {
@@ -1161,6 +1210,7 @@
         if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, total: popular.length, items: popular, build: plug });
         if (ghFound.length) rows.push({ id: 'github', title: GH_GROUP, count: ghFound.length, total: ghFound.length, items: ghFound, build: plug });
         cats.forEach(function (r) { rows.push(r); });
+        tagRows(all, ctx).forEach(function (r) { rows.push(r); });
         var out = rows.filter(function (r) { return r.items.length || r.id === 'inst' || r.id === 'search'; });
         out.top = [A.search, A.reload, A.refresh]; out.bottom = [A.add, A.sources, A.settings]; out.total = all.length;
         return out;
@@ -1285,7 +1335,11 @@
             subEl.text('v' + HUB_VERSION + ' · ' + fmt(plan.total) + ' без дублей');
             plan.top.forEach(function (a) { body.appendChild(menuFocus(actionCard(a))); });
             body.appendChild(el('div', 'hub-sep'));
-            plan.forEach(function (d) { body.appendChild(catItem(d)); if (d.id === keepId) def = d; });
+            var tagSep = false;
+            plan.forEach(function (d) {
+                if (d.tag && !tagSep) { tagSep = true; body.appendChild(el('div', 'hub-sep')); body.appendChild(el('div', 'hub-side__cap', 'Теги')); }
+                body.appendChild(catItem(d)); if (d.id === keepId) def = d;
+            });
             body.appendChild(el('div', 'hub-sep'));
             plan.bottom.forEach(function (a) { body.appendChild(menuFocus(actionCard(a))); });
             if (!def) def = plan.filter(function (d) { return d.id === 'search' || (d.id === 'inst' && d.items.length); })[0] || plan.filter(function (d) { return d.items.length; })[0] || plan[0];
@@ -1733,7 +1787,7 @@
             gslot,
             block('Связанные плагины', relatedRows(p, back)),
             nslot,
-            block('Состояние', [freshRow(p), kv('Версия', p.version), kv('Обновлён', p.updated), kv('Автор', p.author), kv('Категория', p.group),
+            block('Состояние', [freshRow(p), kv('Версия', p.version), kv('Обновлён', p.updated), kv('Автор', p.author), kv('Категория', p.group), kv('Теги', tagsOf(p).join(', ')),
                 kv('Теги GitHub', (p.topics || []).map(function (t) { return '#' + t; }).join(' ')),
                 compatRow(p),
                 kv('Установка', inst ? (inst.status ? 'установлен, включён' : 'установлен, выключен') + ' (' + where + ')' : 'не установлен'),

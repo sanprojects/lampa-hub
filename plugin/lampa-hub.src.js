@@ -408,7 +408,8 @@
 
     /* ------------------------------------------------------------------ installed plugins */
     /* Установленные плагины: локальные (Lampa.Plugins) и из аккаунта CUB (account_plugins). Как и в оригинальном
-       «Расширения», плагин из CUB можно включить/выключить (через Account.Api.pluginToggle), но не удалить. */
+       «Расширения», плагин из CUB можно включить/выключить (через Account.Api.pluginToggle); удаляется он неофициальным
+       вызовом тем же API, что и сайт cub.red/plugins (POST <cub_domain>/api/plugins/remove {id}, заголовки token/profile). */
     var instMemo = null, cubMem = null;
     function dirty() { instMemo = null; cubMem = null; }
     function cubAll() {
@@ -493,25 +494,40 @@
     function uninstall(p, done) {
         var v = installedMap()[p.id];
         if (!v) return done && done();
-        if (!v.local) { noty('Установлен через CUB — удалить можно только на cub.best, здесь его можно лишь выключить'); return done && done(); }
         touch(p.id);
         /* одна и та же ссылка могла быть добавлена дважды (хаб + штатный раздел, http/https): убираем все записи */
         var keys = {}; keys[p.id] = 1; keys[keyOf(v.url)] = 1; keys[keyOf(p.url)] = 1;
         (p.mirrors || []).forEach(function (m) { keys[keyOf(m)] = 1; });
         var same = [];
         try { Lampa.Plugins.get().forEach(function (x) { if (x && x.url && keys[keyOf(x.url)]) same.push(x); }); } catch (e) { /* ignore */ }
-        if (same.indexOf(v.local) < 0) same.push(v.local);
+        if (v.local && same.indexOf(v.local) < 0) same.push(v.local);
         same.forEach(function (x) { Lampa.Plugins.remove(x); });
-        if (v.cub && v.cub.status) {
-            v.cub.status = 0;
-            try { Lampa.Account.Api.pluginToggle(v.cub, 0); } catch (e) { /* offline */ }
-            lset('account_plugins', cubAll());
-        }
-        dirty();
-        logEvent('removed', p);
-        noty('Удалён: ' + p.name + (v.cub ? '. В CUB он выключен, удалить его оттуда можно на cub.best' : '. Перезагрузите Lampa, чтобы он перестал работать'));
-        if (page) page.rebuild(true);   /* the card leaves «Установленные» at once */
-        done && done();
+        var fin = function (msg) {
+            dirty();
+            logEvent('removed', p);
+            noty(msg);
+            if (page) page.rebuild(true);   /* the card leaves «Установленные» at once */
+            done && done();
+        };
+        if (!v.cub) return fin('Удалён: ' + p.name + '. Перезагрузите Lampa, чтобы он перестал работать');
+        /* из аккаунта CUB: список account_plugins обновляется только после ответа сервера */
+        var gone = function () {
+            var id = v.cub.id;
+            lset('account_plugins', cubAll().filter(function (c) { return c.id !== id; }));
+            fin('Удалён и из аккаунта CUB: ' + p.name + '. Перезагрузите Lampa, чтобы он перестал работать');
+        };
+        var fail = function () {
+            if (v.cub.status) {
+                v.cub.status = 0;
+                try { Lampa.Account.Api.pluginToggle(v.cub, 0); } catch (e) { /* offline */ }
+                lset('account_plugins', cubAll());
+            }
+            fin('Не удалось удалить из CUB' + (v.local ? '' : ' (нет связи или другой тип записи)') + ': плагин выключен, удалить его можно на cub.red/plugins');
+        };
+        try {
+            if (v.cub.author) return fail();   /* «extensions» из каталога CUB: удаление ими не проверено */
+            Lampa.Account.Api.load('plugins/remove', {}, { id: v.cub.id }).then(function (r) { if (r && r.secuses) gone(); else fail(); }, fail);
+        } catch (e) { fail(); }
     }
     function toggle(p, done) {
         var v = installedMap()[p.id];
@@ -1648,12 +1664,12 @@
         if (!inst) { if (!isBlocked(p.url)) btn('Установить', function () { install(p, finish); }); }
         else {
             btn(inst.status ? 'Выключить' : 'Включить', function () { toggle(p, finish); });
-            if (inst.local) btn('Удалить', function () { uninstall(p, finish); });
+            btn('Удалить', function () { uninstall(p, finish); });
         }
         btn('Копировать адрес', function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } });
         html.append(btns);
         if (isBlocked(p.url)) html.append(el('div', 'hub-rd__note hub-rd__l', 'Lampa не загружает плагины с этого адреса (чёрный список Lampa), поэтому установить его нельзя.'));
-        if (inst && inst.cub && !inst.local) html.append(el('div', 'hub-rd__note hub-rd__l', 'Установлен через CUB — как и в оригинальном списке, его можно только включать и выключать; удалить — на cub.best.'));
+        if (inst && inst.cub && !inst.local) html.append(el('div', 'hub-rd__note hub-rd__l', 'Установлен через CUB — «Удалить» уберёт его и из аккаунта CUB (неофициальный запрос к API cub.red).'));
 
         /* detail-only fields come from details.json: the window opens at once and those rows are filled when it arrives */
         var hasDet = detState === 2, opened = false;

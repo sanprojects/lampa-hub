@@ -491,6 +491,27 @@
         noty('Установлен: ' + p.name);
         done && done();
     }
+    /* «Установить в CUB»: тот же вызов, что и кнопка добавления на cub.red/plugins (POST plugins/create {url} → {plugin}) */
+    function cubLogged() { try { return !!(Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.access && Lampa.Account.Api && Lampa.Account.Api.load); } catch (e) { return false; } }
+    function installCub(p, done) {
+        if (installedMap()[p.id]) { noty('Уже установлен'); return done && done(); }
+        if (isBlocked(p.url)) { noty('Lampa блокирует этот адрес — плагин не загрузится'); return done && done(); }
+        touch(p.id);
+        var fail = function () { noty('Не удалось добавить в CUB: нет связи или нет доступа'); done && done(); };
+        try {
+            Lampa.Account.Api.load('plugins/create', {}, { url: p.url }).then(function (r) {
+                var np = r && r.plugin;
+                if (!np) return fail();
+                var list = cubAll().filter(function (c) { return c.id !== np.id; });
+                list.push(np);
+                lset('account_plugins', list);
+                dirty();
+                logEvent('installed', p);
+                noty('Установлен в CUB: ' + p.name);
+                done && done();
+            }, fail);
+        } catch (e) { fail(); }
+    }
     function uninstall(p, done) {
         var v = installedMap()[p.id];
         if (!v) return done && done();
@@ -1019,7 +1040,7 @@
     /* long OK on a card: the card's actions without opening it */
     function quickMenu(p, back) {
         var v = installedMap()[p.id], items = [];
-        if (!v) { if (!isBlocked(p.url)) items.push({ title: 'Установить', run: function () { install(p); } }); }
+        if (!v) { if (!isBlocked(p.url)) items.push({ title: 'Установить', run: function () { install(p); } }); if (!isBlocked(p.url) && cubLogged()) items.push({ title: 'Установить в CUB', run: function () { installCub(p); } }); }
         else {
             items.push({ title: v.status ? 'Выключить' : 'Включить', run: function () { toggle(p); } });
             if (v.local) items.push({ title: 'Удалить', run: function () { uninstall(p); } });
@@ -1715,7 +1736,7 @@
         }
         /* закрыть диалог сразу и обновить карточку на месте: без перерисовки страницы */
         function finish() { Lampa.Modal.close(); setTimeout(function () { refreshCards(); syncReload(); back && back(); }, 30); }
-        if (!inst) { if (!isBlocked(p.url)) btn('Установить', function () { install(p, finish); }); }
+        if (!inst) { if (!isBlocked(p.url)) { btn('Установить', function () { install(p, finish); }); if (cubLogged()) btn('Установить в CUB', function () { installCub(p, finish); }); } }
         else {
             btn(inst.status ? 'Выключить' : 'Включить', function () { toggle(p, finish); });
             btn('Удалить', function () { uninstall(p, finish); });

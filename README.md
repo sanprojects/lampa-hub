@@ -19,7 +19,7 @@ The hub merges five plugin stores and plugins found on GitHub into one catalog w
 - **Categories and tags** — one category per plugin on the left, plus a «Теги» block: a plugin can carry several tags (ratings, subtitles, TorrServer, themes…), found by keywords in its name, file name, topics and description; tags with fewer than 10 plugins are hidden; search understands tags.
 - **Live status** — `200 Рабочий`, `404 Ошибка`; a red `!` when Lampa failed to load an installed plugin.
 - **History** — installs, removals, new versions and changed code of installed plugins.
-- **One-press actions** — install, disable, remove, copy URL; plugins installed via CUB can be toggled and removed from the CUB account (unofficial `plugins/remove` call).
+- **One-press actions** — install, disable, remove, copy URL; plugins installed via CUB can be toggled and removed from the CUB account (unofficial `plugins/remove` call); a logged-in user also gets «Install to CUB» (`plugins/create`, same call as cub.red/plugins).
 
 ## How it works
 

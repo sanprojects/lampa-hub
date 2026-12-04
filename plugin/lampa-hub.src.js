@@ -726,9 +726,15 @@
             }, 3, function () { sigSave(); cb(); }, function (n, t, p) { setProg('probe', 'Проверка установленных', n, t, p.name); });
         }
 
+        /* a background refresh merges the catalog (a heavy sync step) only while the user is not scrolling the hub */
+        function whenIdle(fn) {
+            var idle = page ? Date.now() - (page.touched || 0) : 1e9;
+            if (opt.bg && idle < 2500) return setTimeout(function () { whenIdle(fn); }, 2550 - idle);
+            fn();
+        }
         stage1(function () {
             stage2(function () {
-                stage3(function () {
+                stage3(function () { whenIdle(function () {
                     // keep previously found github items, replace per-source raw sets from stores
                     var keepGh = c.raw.filter(function (r) { return r.source === 'github'; });
                     var raw = [];
@@ -753,7 +759,7 @@
                     refreshing = false; prog = null; syncProg();
                     var ok = 0, bad = 0; each(c.sources, function (s) { if (s.ok) ok++; else bad++; });
                     finish && finish(null, { total: after.length, nNew: nNew, nUpd: nUpd, ok: ok, bad: bad });
-                });
+                }); });
             });
         });
     }
@@ -1271,12 +1277,19 @@
             if (k >= G.lead) posEl.append($('<b></b>').text(k - G.lead + 1)).append(document.createTextNode(' / ' + total));
             else posEl.text(total);
         };
+        /* cards per row; reading offsetTop forces a layout, so it is counted once per category (when a full row exists) */
         G.cols = function () {
+            if (G.colsN) return G.colsN;
             var f = G.els[0], n = 0;
             if (!f) return 1;
             for (var i = 0; i < G.els.length && G.els[i].offsetTop === f.offsetTop; i++) n++;
+            if (n && n < G.els.length) G.colsN = n;
             return n || 1;
         };
+        /* Layer.visible walks every card of the grid: while ↑/↓ is held it runs once the focus stops, not on every step
+           (images and status lines of the cards flown past are not needed) */
+        var visT = 0;
+        function visSoon() { clearTimeout(visT); visT = setTimeout(function () { if (page === P) vis(); }, 180); }
         G.more = function (n) {
             var items = G.def ? G.def.items : [], end = Math.min(items.length, G.shown + (n || 24));
             for (; G.shown < end; G.shown++) {
@@ -1284,15 +1297,33 @@
                     var node = G.def.build(item);
                     node.addEventListener('hover:focus', function () {
                         G.last = node; G.active = k; G.pos(k); if (G.def && G.def.id !== 'search') memo[G.def.id] = k;
+                        P.touched = Date.now();
                         P.gs.update(node, true);
-                        if (k >= G.shown - G.cols() * 2 && G.shown < items.length) G.more(); else vis();
+                        /* the user outran the background fill: one more row right now, the rest in the background */
+                        if (k >= G.shown - G.cols() && G.shown < items.length) G.more(G.cols());
+                        G.ahead();
+                        visSoon();
                     });
                     gridEl.appendChild(node);
                     G.els.push(node);
                     if (Lampa.Controller.own(G)) Lampa.Controller.collectionAppend($(node));
                 })(items[G.shown], G.shown);
             }
-            vis();
+            visSoon();
+        };
+        /* Cards ahead of the focus are built in the background, one row per tick, so a key press never waits for a batch:
+           building 24 cards inside the focus handler stopped the scroll on a TV box for a good part of a second */
+        var aheadT = 0, AHEAD_ROWS = 6;
+        G.ahead = function () {
+            if (aheadT) return;
+            aheadT = setTimeout(function step() {
+                aheadT = 0;
+                if (page !== P || !G.def) return;
+                var c = G.cols(), need = Math.min(G.def.items.length, G.active + 1 + c * AHEAD_ROWS);
+                if (G.shown >= need) return;
+                G.more(c);
+                aheadT = setTimeout(step, 16);
+            }, 16);
         };
         G.focusAt = function (k) {
             var n = G.def ? G.def.items.length : 0;
@@ -1310,17 +1341,19 @@
 
         /* show a category's cards in the grid */
         P.show = function (def, idx) {
-            G.def = def; G.els = []; G.shown = 0; G.active = 0; G.last = null; G.lead = def.items.length - def.total;
+            G.def = def; G.els = []; G.shown = 0; G.active = 0; G.last = null; G.colsN = 0; G.lead = def.items.length - def.total;
             if (idx == null) idx = def.id !== 'search' && memo[def.id] || 0;
             gridEl.innerHTML = ''; cards = {};
             titleEl.text(def.title);
             if (!def.items.length) gridEl.appendChild(el('div', 'hub-empty', def.empty || 'Пусто'));
-            G.more(36);
+            /* enough to fill the screen; the rest follows in the background (G.ahead) */
+            G.more(18);
             try { P.gs.reset(); } catch (e) { /* ignore */ }
             if (idx) G.focusAt(idx);
             G.pos(idx ? G.active : -1);
             if (idx) { var n = G.els[G.active]; if (n) { try { P.gs.update(n, true); } catch (e) { /* ignore */ } } }
-            vis();
+            clearTimeout(visT); vis();
+            G.ahead();
         };
         var showT = 0;
         /* the menu item under the cursor selects its category; walking down the menu previews each one after a short pause */
@@ -1339,7 +1372,7 @@
             P.menuNodes = {}; P.on = null; P.menuLast = null; reloadNode = null; progNode = null;
         };
         function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
-        function menuFocus(node) { node.addEventListener('hover:focus', function () { P.menuLast = node; P.zone = 'menu'; P.side.update(node, true); }); return node; }
+        function menuFocus(node) { node.addEventListener('hover:focus', function () { P.touched = Date.now(); P.menuLast = node; P.zone = 'menu'; P.side.update(node, true); }); return node; }
         function catItem(def) {
             var n = el('div', 'hub-mi selector layer--visible layer--render');
             n.appendChild(el('div', 'hub-mi__t', def.title));
@@ -1371,7 +1404,13 @@
             try { Lampa.Layer.update(P.html); } catch (e) { /* ignore */ }
         };
         /* soft: background refresh — redraw, but take focus only if the hub page has it (not an open card/menu) */
-        P.rebuild = function (soft) {
+        /* a background redraw (catalog refresh finished) waits until the user has not pressed a key for a while:
+           redrawing the whole page mid-scroll froze it for seconds on a TV box */
+        var rebT = 0, REB_IDLE = 2500;
+        P.rebuild = function (soft, whenIdle) {
+            clearTimeout(rebT);
+            var idle = Date.now() - (P.touched || 0);
+            if (whenIdle && idle < REB_IDLE) { rebT = setTimeout(function () { if (page === P) P.rebuild(true, true); }, REB_IDLE - idle + 50); return; }
             var id = G.def && G.def.id, idx = G.active;
             P.fill(id, idx);
             var en = soft && Lampa.Controller.enabled && Lampa.Controller.enabled();
@@ -1434,7 +1473,7 @@
         P.close = function () {
             /* the hub reopens on the same category and card (a search result is not kept) */
             lastPos = G.def && G.def.id !== 'search' ? { id: G.def.id, idx: G.active } : null;
-            clearTimeout(showT);
+            clearTimeout(showT); clearTimeout(visT); clearTimeout(aheadT); clearTimeout(rebT); aheadT = 0;
             try { if (io) io.disconnect(); } catch (e) { /* ignore */ }
             try { P.side.destroy(); P.gs.destroy(); } catch (e) { /* ignore */ }
             P.html.remove();
@@ -1984,7 +2023,7 @@
         withSeed(function () {
             if (Date.now() - seedTime() < BG_SEED_AGE) return;
             if (playerOpen()) { if (tries > 0) setTimeout(function () { bgRefresh(tries - 1); }, 600000); return; }
-            refresh({ quiet: true, bg: true }, function () { if (page) page.rebuild(true); });
+            refresh({ quiet: true, bg: true }, function () { if (page) page.rebuild(true, true); });
         }, true);
     }
 

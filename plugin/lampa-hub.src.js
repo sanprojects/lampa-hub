@@ -984,7 +984,7 @@
     function badgeOf(p, v, ctx) {
         if (isBlocked(p.url)) return ['Заблокирован Lampa', 'bad'];
         /* an update is an icon next to the state, it never replaces the state */
-        if (v) return [!v.status ? 'Выключен' : 'Установлен' + (v.cub ? ' CUB' : ''), !v.status ? 'bad' : 'free', updatedSince(p, ctx.it)];
+        if (v) return [!v.status ? 'Выключен' : 'Установлен', !v.status ? 'bad' : 'free', updatedSince(p, ctx.it)];
         if (ctx.nw[p.id]) return ['Новое', 'shareware'];
         if (p.found) return ['GitHub', 'paid'];
         return null;

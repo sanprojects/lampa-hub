@@ -1056,7 +1056,7 @@
         items.push({ title: 'Подробнее', keep: true, run: function () { showDetail(p, back); } });
         Lampa.Select.show({ title: p.name, items: items, onBack: back, onSelect: function (a) {
             if (a.keep) return a.run();
-            a.run(); refreshCards(); syncReload(); back && back();
+            a.run(); refreshCards(); if (page) page.rebuild(true); syncReload(); back && back();   /* rebuild: «Установленные» recount and re-sort */
         } });
     }
 
@@ -1212,7 +1212,9 @@
             var v = inst[p.id], st = statFresh(p.url);
             return loadFailed(p.url) || loadFailed(v.url) || isBlocked(p.url) || !!(st && st.ok === 0) ? 1 : 0;
         };
-        var instList = full.filter(function (p) { return inst[p.id]; }).sort(function (x, y) { return cmp(broken(y), broken(x)) || (inst[y.id].ord || 0) - (inst[x.id].ord || 0); });
+        /* enabled ones first, then broken first, then newest installed first */
+        var instList = full.filter(function (p) { return inst[p.id]; }).sort(function (x, y) { return cmp(inst[y.id].status ? 1 : 0, inst[x.id].status ? 1 : 0) || cmp(broken(y), broken(x)) || (inst[y.id].ord || 0) - (inst[x.id].ord || 0); });
+        var instOn = instList.filter(function (p) { return inst[p.id].status; }).length;
         var fresh = all.filter(function (p) { return p.updated && !p.found; }).sort(function (x, y) { return x.updated < y.updated ? 1 : -1; }).slice(0, 40);
         var hist = history().slice(0, 60);
         var popular = all.filter(function (p) { return p.popular && !p.found; });
@@ -1255,7 +1257,7 @@
                 return p.reset ? tileCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);
             } });
         }
-        rows.push({ id: 'inst', title: 'Установленные', count: instList.length, total: instList.length, items: instList, build: plug,
+        rows.push({ id: 'inst', title: 'Установленные', count: instList.length, total: instList.length, nlabel: instOn + ' / ' + instList.length, items: instList, build: plug,
             empty: 'Здесь пока пусто. Выберите категорию слева, откройте плагин и нажмите «Установить».' });
         if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, total: fresh.length, items: fresh, build: plug });
         if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, total: hist.length, items: hist, build: function (e) { return historyCard(e, ctx); } });
@@ -1421,7 +1423,7 @@
         function catItem(def) {
             var n = el('div', 'hub-mi selector layer--visible layer--render');
             n.appendChild(el('div', 'hub-mi__t', def.title));
-            n.appendChild(el('div', 'hub-mi__n', fmt(def.total)));
+            n.appendChild(el('div', 'hub-mi__n', def.nlabel || fmt(def.total)));   /* «Установленные»: active / installed */
             menuFocus(n);
             n.addEventListener('hover:focus', function () { P.select(def); });
             n.addEventListener('hover:enter', function () { P.select(def, true); P.toGrid(); });
@@ -1819,7 +1821,7 @@
             b.on('hover:enter', fn); btns.append(b);
         }
         /* закрыть диалог сразу и обновить карточку на месте: без перерисовки страницы */
-        function finish() { Lampa.Modal.close(); setTimeout(function () { refreshCards(); syncReload(); back && back(); }, 30); }
+        function finish() { Lampa.Modal.close(); setTimeout(function () { refreshCards(); if (page) page.rebuild(true); syncReload(); back && back(); }, 30); }
         if (!inst) { if (!isBlocked(p.url)) { btn('Установить', function () { install(p, finish); }); if (cubLogged()) btn('Установить в CUB', function () { installCub(p, finish); }); } }
         else {
             btn(inst.status ? 'Выключить' : 'Включить', function () { toggle(p, finish); });

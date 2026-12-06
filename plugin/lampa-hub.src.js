@@ -1212,7 +1212,7 @@
         var cats = catRows(all, ctx);
 
         var A = {
-            search: { title: 'Поиск', sub: (state.q ? '«' + state.q + '» · из ' : 'всего ') + String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' плагинов', show: true, run: function () { page.search(all); } },
+            search: { title: 'Поиск', sub: 'всего ' + String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' плагинов', show: true, run: function () { page.search(all); } },
             reload: { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
             refresh: { id: 'refresh', title: 'Обновить каталог', sub: 'обновлён ' + when, run: function () { runRefresh(); } },
             add: { title: 'Добавить по адресу', run: function () { page.addByUrl(); } },
@@ -1240,6 +1240,7 @@
             res = res.map(function (p, i) { return { p: p, s: score(p) * 2 + (isBlocked(p.url) ? 0 : 1), i: i }; })
                 .sort(function (x, y) { return y.s - x.s || byTrust(x.p, y.p) || x.i - y.i; })
                 .map(function (x) { return x.p; });
+            A.search.sub = '«' + state.q + '» · ' + res.length + ' / ' + String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');   /* found / total */
             /* first card: a way back to the whole catalog (Back does the same) */
             rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length, total: res.length, empty: 'Ничего не найдено. Попробуйте другое слово или сбросьте поиск.', items: [{ reset: true }].concat(res), build: function (p) {
                 return p.reset ? tileCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);

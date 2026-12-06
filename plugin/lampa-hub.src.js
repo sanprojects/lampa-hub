@@ -800,6 +800,7 @@
         '.hub-md--text .hub-md__h3{font-size:1em;margin-top:.6em!important}' +
         '.hub-btns{display:flex;flex-wrap:wrap;margin-bottom:.6em}' +
         '.hub-badge{position:absolute;top:0;right:0;background-color:rgba(0,0,0,.18);border-radius:.3em;padding:.3em .4em .4em;font-size:.78em}' +
+        '.hub-badge__upd{display:inline-block;color:#ffd016;margin-right:.3em;vertical-align:-.12em;line-height:0}.hub-badge__upd svg{width:1.15em;height:1.15em;display:block}' +
         '.hub-badge--free{color:#6DCE4B}.hub-badge--shareware{color:#ffd016}.hub-badge--paid{color:#8D8D8D}.hub-badge--bad{color:#ff9d6e}' +
         '.hub-card .extensions__item-footer .extensions__item-included{position:static;width:1.2em;height:1.2em;padding-top:.24em;margin:0 .5em 0 0;flex-shrink:0;background-color:rgba(0,0,0,.18)}' +
         '.hub-card .extensions__item-proto{margin-right:.5em;flex-shrink:0;line-height:0}' +
@@ -932,7 +933,7 @@
             box.appendChild(img);
         }
         var body = el('div', 'extensions__item-body');
-        if (o.badge) body.appendChild(el('div', 'hub-badge hub-badge--' + o.badge[1], o.badge[0]));
+        if (o.badge) { var bd = body.appendChild(el('div')); fillBadge(bd, o.badge); }
         body.appendChild(el('div', 'extensions__item-author', o.author || ''));
         body.appendChild(el('div', 'extensions__item-name', o.name));
         if (o.descr) {
@@ -982,10 +983,19 @@
     }
     function badgeOf(p, v, ctx) {
         if (isBlocked(p.url)) return ['Заблокирован Lampa', 'bad'];
-        if (v) return !v.status ? ['Выключен', 'bad'] : updatedSince(p, ctx.it) ? ['Обновлён', 'shareware'] : ['Установлен' + (v.cub ? ' CUB' : ''), 'free'];
+        /* an update is an icon next to the state, it never replaces the state */
+        if (v) return [!v.status ? 'Выключен' : 'Установлен' + (v.cub ? ' CUB' : ''), !v.status ? 'bad' : 'free', updatedSince(p, ctx.it)];
         if (ctx.nw[p.id]) return ['Новое', 'shareware'];
         if (p.found) return ['GitHub', 'paid'];
         return null;
+    }
+    var UPD_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6c0 1-.25 1.97-.7 2.8l1.46 1.46A8 8 0 0 0 20 12a8 8 0 0 0-8-8m0 14a6 6 0 0 1-6-6c0-1 .25-1.97.7-2.8L5.24 7.74A8 8 0 0 0 4 12a8 8 0 0 0 8 8v3l4-4l-4-4z"/></svg>';
+    /* badge = [text, color class, updated]: the text, plus the «updated» icon in front of it when the plugin changed since it was installed */
+    function fillBadge(b, badge) {
+        b.className = 'hub-badge hub-badge--' + badge[1];
+        b.textContent = '';
+        if (badge[2]) { var i = el('span', 'hub-badge__upd'); i.innerHTML = UPD_SVG; i.title = 'Обновлён'; b.appendChild(i); }
+        b.appendChild(document.createTextNode(badge[0]));
     }
     function decorate(c, p, v, ctx) {
         var body = c.querySelector('.extensions__item-body'), foot = c.querySelector('.extensions__item-footer');
@@ -993,7 +1003,7 @@
         if (!badge) { if (b) b.parentNode.removeChild(b); }
         else {
             if (!b) { b = el('div'); body.insertBefore(b, body.firstChild); }
-            b.className = 'hub-badge hub-badge--' + badge[1]; b.textContent = badge[0];
+            fillBadge(b, badge);
         }
         var ch = foot.querySelector('.extensions__item-included'), on = !!(v && v.status);
         if (on && !ch) foot.insertBefore(el('div', 'extensions__item-included'), foot.firstChild);

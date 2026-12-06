@@ -494,7 +494,8 @@
     /* «Установить в CUB»: тот же вызов, что и кнопка добавления на cub.red/plugins (POST plugins/create {url} → {plugin}) */
     function cubLogged() { try { return !!(Lampa.Account && Lampa.Account.Permit && Lampa.Account.Permit.access && Lampa.Account.Api && Lampa.Account.Api.load); } catch (e) { return false; } }
     function installCub(p, done) {
-        if (installedMap()[p.id]) { noty('Уже установлен'); return done && done(); }
+        var have = installedMap()[p.id];   /* installed only on this device is fine: this adds it to the account too */
+        if (have && have.cub) { noty('Уже в CUB'); return done && done(); }
         if (isBlocked(p.url)) { noty('Lampa блокирует этот адрес — плагин не загрузится'); return done && done(); }
         touch(p.id);
         var fail = function () { noty('Не удалось добавить в CUB: нет связи или нет доступа'); done && done(); };
@@ -1050,6 +1051,7 @@
         if (!v) { if (!isBlocked(p.url)) items.push({ title: 'Установить', run: function () { install(p); } }); if (!isBlocked(p.url) && cubLogged()) items.push({ title: 'Установить в CUB', run: function () { installCub(p); } }); }
         else {
             items.push({ title: v.status ? 'Выключить' : 'Включить', run: function () { toggle(p); } });
+            if (!v.cub && cubLogged() && !isBlocked(p.url)) items.push({ title: 'Установить в CUB', run: function () { installCub(p); } });
             if (v.local) items.push({ title: 'Удалить', run: function () { uninstall(p); } });
         }
         items.push({ title: 'Копировать адрес', run: function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } } });
@@ -1825,6 +1827,7 @@
         if (!inst) { if (!isBlocked(p.url)) { btn('Установить', function () { install(p, finish); }); if (cubLogged()) btn('Установить в CUB', function () { installCub(p, finish); }); } }
         else {
             btn(inst.status ? 'Выключить' : 'Включить', function () { toggle(p, finish); });
+            if (!inst.cub && cubLogged() && !isBlocked(p.url)) btn('Установить в CUB', function () { installCub(p, finish); });
             btn('Удалить', function () { uninstall(p, finish); });
         }
         btn('Копировать адрес', function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } });

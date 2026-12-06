@@ -827,6 +827,7 @@
         '.hub-mi--on:not(.focus){background:rgba(255,255,255,.12)}' +
         '.hub-mi.focus,.hub-mi.hover{background:#fff;color:#000}.hub-mi.focus .hub-mi__n,.hub-mi.hover .hub-mi__n{color:rgba(0,0,0,.55)}' +
         '.hub-mi--act{flex-direction:column;align-items:flex-start;justify-content:center}' +
+        '.hub-mi--act.hub-act--n{flex-direction:row;align-items:center;justify-content:space-between}' +
         '.hub-act__sub{display:none;font-size:.8em;color:#8D8D8D;line-height:1.35;margin-top:.15em}' +
         '.hub-act--show .hub-act__sub,.hub-act--pending .hub-act__sub,.hub-act--busy .hub-act__sub{display:block}' +
         '.hub-mi.focus .hub-act__sub{color:rgba(0,0,0,.6)}' +
@@ -1075,8 +1076,16 @@
     /* menu entry of an action; childNodes[0]/[1] are the title and the sub text (reload / refresh progress keep them up to date) */
     function actionCard(a) {
         var c = el('div', 'hub-mi hub-mi--act hub-act selector layer--visible layer--render' + (a.show ? ' hub-act--show' : ''));
-        c.appendChild(el('div', 'hub-act__title', a.title));
-        c.appendChild(el('div', 'hub-act__sub', a.sub || ''));
+        if (a.n) {   /* a counter on the right, as in the category rows */
+            c.className += ' hub-act--n';
+            var tx = c.appendChild(el('div', 'hub-act__txt'));
+            tx.appendChild(el('div', 'hub-act__title', a.title));
+            tx.appendChild(el('div', 'hub-act__sub', a.sub || ''));
+            c.appendChild(el('div', 'hub-mi__n', a.n));
+        } else {
+            c.appendChild(el('div', 'hub-act__title', a.title));
+            c.appendChild(el('div', 'hub-act__sub', a.sub || ''));
+        }
         c.addEventListener('hover:enter', function () { a.run(); });
         if (a.id === 'reload') { reloadNode = c; if (a.pending) c.className += ' hub-act--pending'; }
         if (a.id === 'refresh') { c.appendChild(el('div', 'hub-prog')).appendChild(el('i')); c.idleSub = a.sub || ''; progNode = c; syncProg(); }
@@ -1212,7 +1221,7 @@
         var cats = catRows(all, ctx);
 
         var A = {
-            search: { title: 'Поиск', sub: 'всего ' + String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' плагинов', show: true, run: function () { page.search(all); } },
+            search: { title: 'Поиск', sub: state.q ? '«' + state.q + '»' : '', n: String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' '), show: !!state.q, run: function () { page.search(all); } },
             reload: { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
             refresh: { id: 'refresh', title: 'Обновить каталог', sub: 'обновлён ' + when, run: function () { runRefresh(); } },
             add: { title: 'Добавить по адресу', run: function () { page.addByUrl(); } },
@@ -1240,7 +1249,7 @@
             res = res.map(function (p, i) { return { p: p, s: score(p) * 2 + (isBlocked(p.url) ? 0 : 1), i: i }; })
                 .sort(function (x, y) { return y.s - x.s || byTrust(x.p, y.p) || x.i - y.i; })
                 .map(function (x) { return x.p; });
-            A.search.sub = '«' + state.q + '» · ' + res.length + ' / ' + String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');   /* found / total */
+            A.search.n = res.length + ' / ' + A.search.n;   /* found / total, on the right like the other counters */
             /* first card: a way back to the whole catalog (Back does the same) */
             rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length, total: res.length, empty: 'Ничего не найдено. Попробуйте другое слово или сбросьте поиск.', items: [{ reset: true }].concat(res), build: function (p) {
                 return p.reset ? tileCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);

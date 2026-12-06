@@ -501,7 +501,10 @@ CACHE_PREV, CACHE_NEW = {}, {}  # url -> entry: previous build's / this build's
 GH_PREV, GH_NEW = {}, {}        # GitHub API path -> {'e': ETag, 'd': slimmed JSON}
 PAIRS_PREV, PAIRS_NEW = {}, {}  # ai_key(recipient) + ai_key(donor) -> Jaccard of their shingles
 SRCH_PREV, SRCH_NEW = {}, {}    # code search page 'query|page' -> {'t': unix time, 'n': total_count, 'h': [[full_name, fork, path]]}
-SEARCH_TTL_DAYS = 14            # a cached code search page stands in for a page this build could not fetch, for this long
+SEARCH_TTL_DAYS = 14            # a cached code search page younger than this is "fresh" (the stalest pages are fetched first)
+SEARCH_STALE_DAYS = 60          # ... and an older one still stands in for a page this build could not fetch, up to this age: the Actions
+                                # token is rate limited (HTTP 429) before the first page, so without it the catalog would only shrink
+SEARCH_SEED = os.path.join(ROOT, 'build', 'search-seed.json.gz')  # search pages of a full run with a personal token (build/search_seed.py)
 _HITS = {}    # url -> (status, headers, body | None, previous entry) fetched by github_discover(), reused by probe()
 PROBED = {}   # plugin id -> url its probe (and its cache entry) used
 DERIVED = {}  # plugin id -> values derived from its body: memo of DERIVE, from the cache when the body was not downloaded
@@ -525,8 +528,8 @@ LOGIC_V = 1  # BUMP when a change here alters what is derived from a plugin body
 
 
 def logic_key():
-    """Hash of this build.py: cached derived values are valid only for the rules that made them."""
-    return hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16]
+    """Version of the rules that derive values from a plugin body (LOGIC_V): cached values are valid only for them."""
+    return 'v%d' % LOGIC_V
 
 
 def body_hash(raw):
@@ -549,6 +552,27 @@ def _srch_ok(k, v):
 
 def srch_fresh(v):
     return time.time() - v['t'] < SEARCH_TTL_DAYS * 86400
+
+
+def srch_usable(v):
+    return time.time() - v['t'] < SEARCH_STALE_DAYS * 86400
+
+
+def load_search_seed():
+    """Search pages committed to the repo join the cache (the newer copy of a page wins): CI alone never gets all of them."""
+    try:
+        with gzip.open(SEARCH_SEED, 'rt', encoding='utf-8') as f:
+            seed = json.load(f)
+    except Exception as e:
+        print('search seed unavailable (%s: %s)' % (type(e).__name__, e))
+        return 0
+    n = 0
+    for k, v in (seed.items() if isinstance(seed, dict) else []):
+        if _srch_ok(k, v) and v['t'] > SRCH_PREV.get(k, {'t': 0})['t']:
+            SRCH_PREV[k] = v
+            n += 1
+    print('search seed: %d of %d pages newer than the cache' % (n, len(seed)))
+    return n
 
 
 def load_cache(src):
@@ -600,7 +624,7 @@ def save_cache(path, keep_probes=False, keep_gh=False):
     gh.update(GH_NEW)
     # search pages are always merged: one build refreshes only some of them (the stalest first, see github_discover())
     queries = {q + '|' for q in CODE_QUERIES}
-    srch = {k: v for k, v in dict(SRCH_PREV, **SRCH_NEW).items() if srch_fresh(v) and k.rsplit('|', 1)[0] + '|' in queries}
+    srch = {k: v for k, v in dict(SRCH_PREV, **SRCH_NEW).items() if srch_usable(v) and k.rsplit('|', 1)[0] + '|' in queries}
     out = dict(v=CACHE_V, logic=logic_key(), gh_v=gh_schema_key(), generated_at=NOW_TS, probes=probes, pairs=PAIRS_NEW, gh=gh,
                search=srch)
     data = json.dumps(out, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
@@ -826,7 +850,13 @@ def gh_api(path):
 
 _last_search = [0.0]
 SEARCH_GAPS = []  # searches cut short (rate limit, error, time budget): their results are incomplete, not "0 found"
-SEARCH_DEADLINE = time.time() + 600  # all GitHub searches together get 10 minutes, then the build moves on with what it has
+SEARCH_START = time.time()
+SEARCH_DEADLINE = SEARCH_START + 600  # all GitHub searches together get 10 minutes, then the build moves on with what it has
+
+
+def plog(msg):
+    """Progress line for the CI log: time spent / left of the shared search budget."""
+    print('[search %3ds, %3ds left] %s' % (time.time() - SEARCH_START, max(0, SEARCH_DEADLINE - time.time()), msg), flush=True)
 
 
 def gh_search(kind, q, pages, pause=0.0):
@@ -836,7 +866,7 @@ def gh_search(kind, q, pages, pause=0.0):
         if used >= pages:
             break
         if time.time() > SEARCH_DEADLINE:
-            print('github %s search skipped (time budget spent): %s' % (kind, q), file=sys.stderr)
+            plog('%s search skipped, time budget spent: %s' % (kind, q))
             SEARCH_GAPS.append('%s %r: time budget spent' % (kind, q))
             break
         if pause:  # global spacing between search calls, also across queries
@@ -844,6 +874,7 @@ def gh_search(kind, q, pages, pause=0.0):
             if wait > 0:
                 time.sleep(wait)
         path = '/search/%s?per_page=100&page=%d&q=%s' % (kind, page, urllib.parse.quote(q))
+        plog('%s page %d: %s' % (kind, page, q))
         for attempt in range(4):
             try:
                 _last_search[0] = time.time()
@@ -856,6 +887,7 @@ def gh_search(kind, q, pages, pause=0.0):
                         ra = int(e.headers.get('Retry-After') or 0)
                     except ValueError:
                         ra = 0
+                    plog('rate limited (HTTP %d), waiting %ds, retry %d/3' % (e.code, max(ra, 61) + 30 * attempt, attempt + 1))
                     time.sleep(max(ra, 61) + 30 * attempt)
                     continue
                 print('github %s search failed: %s page %d: %s' % (kind, q, page, e), file=sys.stderr)
@@ -891,7 +923,7 @@ def code_search(want, fetch=True):
 
     GitHub throttles code search for the Actions token after a few pages (HTTP 429), so each build fetches
     what it can, the stalest pages first, and stops at the first 429 instead of waiting it out. A page this
-    build did not fetch is taken from the cache while it is younger than SEARCH_TTL_DAYS; only a page with
+    build did not fetch is taken from the cache (or the committed seed) while it is younger than SEARCH_STALE_DAYS; only a page with
     neither counts as a gap (and makes carry_over() keep last build's GitHub plugins)."""
     def ts(q, pg):
         v = SRCH_PREV.get('%s|%d' % (q, pg))
@@ -953,7 +985,7 @@ def code_search(want, fetch=True):
                 fresh += 1
             else:
                 v = SRCH_PREV.get(k)
-                if v and srch_fresh(v):
+                if v and srch_usable(v):
                     cached += 1
                 else:
                     missing.append(pg)
@@ -1443,14 +1475,6 @@ CATS = [  # (group, regex) — matched in this order against name / description 
     ('ТВ', r'iptv|\bepg\b|\btv ?channels?\b|\bтелевид|\bтелеканал|\bплейлист'),
     ('Онлайн', r'online|\bонлайн|balanser|\bбалансер|rezka|filmix|kodik|collaps|alloha|videocdn|lampac|vkvideo|\bvk ?видео|kinopub|\bstream(?:s|ing)?\b|\bпарсер'),
     ('Управление', r'\bremote\b|\bпульт|\bуправлен|hotkey|\bkeyboard\b|\bклавиатур|gamepad|\bmouse\b|\bnavigation\b|\bнавигац|bookmark|\bзакладк|\bbackup\b|\bresume\b|\bпродолж'),
-    ('Интерфейс', r'interface|\bинтерфейс|\bui\b|\bthemes?\b|\bтем[аы]\b|\bskins?\b|\bstyles?\b|\bcss\b|\bratings?\b|\bрейтинг|netflix|\bposters?\b|\bпостер|\bmenu\b|\bменю'
-                  r'|\blogos?\b|\bлоготип|\bcolou?rs?\b|\bцвет|\banimations?\b|\bанимац|\bbackgrounds?\b|\bфон|\bstudios?\b|\bстуди|\bcollections?\b|\bподборк|\bhome ?screen\b|\bглавн'),
-    ('Инструменты', r'\btools?\b|\butils?\b|\bdebug\b|\bconsole\b|subtitle|\bсубтитр|\bplayer\b|\bплеер|\bquality\b|\bкачеств|\bfix(?:es)?\b|\bpatch\b|\bисправ|\bfilters?\b|\bфильтр|\bspeed\b|\bскорост|preload'),
-]
-def letter_b(rx):
-    """\b between a letter and a non-letter (so online_mod.js and torrent2 match): a \b before |, ) or the end closes a word."""
-    return re.sub(r'\\b(?=[|)]|$)', lambda m: r'(?![^\W\d_])', rx).replace(r'\b', r'(?<![^\W\d_])')
-
     # finer slices of what used to be one huge «Интерфейс» / «Инструменты» (833 + 397 plugins): first match wins, so these go before them
     ('Рейтинги', r'\bratings?\b|\bрейтинг|imdb|kinopoisk|\bкинопоиск|\bkp\b|\brate\b'),
     ('Трейлеры', r'\btrailers?\b|\bтрейлер'),
@@ -1461,6 +1485,14 @@ def letter_b(rx):
     ('Карточка фильма', r'cardify|\bcards?\b|\bкарточк|\bbuttons?\b|\bкнопк'),
     ('Меню и настройки', r'\bmenu\b|\bменю|\bsettings?\b|\bнастройк|\bsidebar\b'),
     ('Плеер', r'\bplayer\b|\bплеер|\btimecode|\bskip\b|\bintro\b|\bquality\b|\bкачеств|\bpreload'),
+    ('Интерфейс', r'interface|\bинтерфейс|\bui\b|\bthemes?\b|\bтем[аы]\b|\bskins?\b|\bstyles?\b|\bcss\b|\bratings?\b|\bрейтинг|netflix|\bposters?\b|\bпостер|\bmenu\b|\bменю'
+                  r'|\blogos?\b|\bлоготип|\bcolou?rs?\b|\bцвет|\banimations?\b|\bанимац|\bbackgrounds?\b|\bфон|\bstudios?\b|\bстуди|\bcollections?\b|\bподборк|\bhome ?screen\b|\bглавн'),
+    ('Инструменты', r'\btools?\b|\butils?\b|\bdebug\b|\bconsole\b|subtitle|\bсубтитр|\bplayer\b|\bплеер|\bquality\b|\bкачеств|\bfix(?:es)?\b|\bpatch\b|\bисправ|\bfilters?\b|\bфильтр|\bspeed\b|\bскорост|preload'),
+]
+def letter_b(rx):
+    """\b between a letter and a non-letter (so online_mod.js and torrent2 match): a \b before |, ) or the end closes a word."""
+    return re.sub(r'\\b(?=[|)]|$)', lambda m: r'(?![^\W\d_])', rx).replace(r'\b', r'(?<![^\W\d_])')
+
 
 CATS_RX = [(g, re.compile(letter_b(rx), re.I)) for g, rx in CATS]
 CSS_NOISE = re.compile(r'<style\b.*?</style>|[\w-]+\s*:\s*[^;{}\'"\n]*;|\bstyle\s*=|\.(?:style|css)\b|\bcss\s*\(|[\'"]<?style>?[\'"]'
@@ -2398,6 +2430,7 @@ def main():
         CACHE_LOAD.update(status='full')
     else:
         load_cache(a.cache or cache_url())
+    load_search_seed()
     raw, report = collect()
     raw.append(dict(SELF))
     for r in report:

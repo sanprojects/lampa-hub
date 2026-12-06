@@ -2,7 +2,8 @@
 
 Checks: the first 429 stops code search at once (no waiting); the pages fetched are cached; the next build fetches the
 never-fetched pages first, then the stalest; a page neither fetched nor cached is a search gap, a cached one is not;
-a page past SEARCH_TTL_DAYS no longer counts; pages of queries that are gone are dropped from the cache.
+a page past SEARCH_STALE_DAYS no longer counts (younger ones stand in for pages the token could not fetch); the committed
+seed fills pages the cache lacks, the newer copy of a page wins; pages of queries that are gone are dropped from the cache.
 
 Usage: python3 -I build/tests/test_search_cache.py"""
 import importlib.util, json, os, sys, tempfile, time, types, urllib.error, urllib.parse
@@ -72,9 +73,9 @@ check('build 2: stats', (B2.SEARCH_STATS['fresh'], B2.SEARCH_STATS['cached']), (
 B3, w3, a3 = build(1, os.path.join(TMP, 'c.json'))
 check('build 3: stalest page first (page 1 of a query before its deeper pages)', a3[0] in (('qa', 1), ('qb', 1)), True)
 
-# a page past the TTL is not a stand-in any more
+# a page past SEARCH_STALE_DAYS is not a stand-in any more
 c = json.load(open(os.path.join(TMP, 'c.json')))
-c['search']['qb|1']['t'] -= 30 * 86400
+c['search']['qb|1']['t'] -= 70 * 86400
 json.dump(c, open(os.path.join(TMP, 'old.json'), 'w'))
 B4, w4, a4 = build(0, os.path.join(TMP, 'old.json'))
 check('ttl: an expired page is a gap', B4.SEARCH_GAPS, ["code 'qb': pages 1 neither fetched nor cached"])
@@ -99,6 +100,28 @@ json.dump(c, open(os.path.join(TMP, 'bad.json'), 'w'))
 Bb, wb, ab = build(0, os.path.join(TMP, 'bad.json'))
 check('malformed page ignored, the rest used', ('qb|1' in Bb.SRCH_PREV, 'qb|2' in Bb.SRCH_PREV), (False, True))
 
+
+# a page between SEARCH_TTL_DAYS and SEARCH_STALE_DAYS still stands in (the Actions token never gets its own pages)
+build(1, queries=('qb',))  # writes c.json with qb|1
+c = json.load(open(os.path.join(TMP, 'c.json')))
+c['search']['qb|1']['t'] -= 30 * 86400
+json.dump(c, open(os.path.join(TMP, 'mid.json'), 'w'))
+Bm, wm, am = build(0, os.path.join(TMP, 'mid.json'), queries=('qb',))
+check('stale page (30 days) still stands in, no gap', (sorted(wm), Bm.SEARCH_GAPS), (['u/qb1'], []))
+
+# the committed seed fills a page the cache lacks; a newer cached page is kept over an older seed page
+import gzip
+now = int(time.time())
+seed = {'qb|1': {'t': now - 5 * 86400, 'n': 50, 'h': [['u/seeded', 0, 'a.js']]}, 'qb|2': {'t': now - 90 * 86400, 'n': 50, 'h': [['u/old', 0, 'a.js']]}}
+with gzip.open(os.path.join(TMP, 'seed.json.gz'), 'wt', encoding='utf-8') as f:
+    json.dump(seed, f)
+Bs = build(0, None, queries=('qb',))[0]
+Bs.SEARCH_SEED = os.path.join(TMP, 'seed.json.gz')
+Bs.SRCH_PREV.clear()
+Bs.SRCH_PREV['qb|2'] = {'t': now - 1 * 86400, 'n': 50, 'h': [['u/cached', 0, 'a.js']]}
+check('seed: only the page newer than the cache joins', Bs.load_search_seed(), 1)
+check('seed: page missing from the cache comes from the seed', Bs.SRCH_PREV['qb|1']['h'][0][0], 'u/seeded')
+check('seed: newer cached page kept over an older seed page', Bs.SRCH_PREV['qb|2']['h'][0][0], 'u/cached')
 
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

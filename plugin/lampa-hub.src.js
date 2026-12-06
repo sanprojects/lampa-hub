@@ -1222,9 +1222,24 @@
         var rows = [];
         if (state.q) {
             var q = state.q.toLowerCase();
+            var at = q.charAt(0) === '@' ? q.slice(1) : q;
             var res = all.filter(function (p) {
                 return [p.name, p.descr, p.adescr, p.about, p.group, p.author, p.url, (p.alt_names || []).join(' '), tagsOf(p).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
             });
+            /* relevance first, so «quality» finds the plugin called Quality before any text that merely mentions it: exact name,
+               name starts with it, name contains it, author, then the rest; equals go by trust (byTrust), blocked ones last */
+            var score = function (p) {
+                var n = String(p.name || '').toLowerCase(), names = [n].concat((p.alt_names || []).map(function (a) { return String(a).toLowerCase(); }));
+                var file = (String(p.url || '').split('/').pop() || '').replace(/\.js.*$/i, '').toLowerCase();
+                if (names.indexOf(q) >= 0 || file === q) return 5;
+                if (names.some(function (x) { return x.indexOf(q) === 0; })) return 4;
+                if (names.some(function (x) { return x.indexOf(q) >= 0; }) || file.indexOf(q) >= 0) return 3;
+                if (at && String(p.author || '').toLowerCase().replace(/^@/, '') === at) return 2;
+                return 1;
+            };
+            res = res.map(function (p, i) { return { p: p, s: score(p) * 2 + (isBlocked(p.url) ? 0 : 1), i: i }; })
+                .sort(function (x, y) { return y.s - x.s || byTrust(x.p, y.p) || x.i - y.i; })
+                .map(function (x) { return x.p; });
             /* first card: a way back to the whole catalog (Back does the same) */
             rows.push({ id: 'search', title: 'Поиск: ' + state.q, count: res.length, total: res.length, empty: 'Ничего не найдено. Попробуйте другое слово или сбросьте поиск.', items: [{ reset: true }].concat(res), build: function (p) {
                 return p.reset ? tileCard({ title: 'Сбросить поиск', sub: '«' + state.q + '» · показать весь каталог', run: function () { page.clearSearch(); } }) : plug(p);

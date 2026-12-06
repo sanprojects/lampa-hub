@@ -1297,8 +1297,11 @@
                     var node = G.def.build(item);
                     node.addEventListener('hover:focus', function () {
                         G.last = node; G.active = k; G.pos(k); if (G.def && G.def.id !== 'search') memo[G.def.id] = k;
-                        P.touched = Date.now();
-                        P.gs.update(node, true);
+                        var now = Date.now(), quick = now - P.touched < 300;
+                        P.touched = now;
+                        /* Lampa scrolls with a 0.3 s transform transition that every key repeat restarts from its slow start, so
+                           a held ↑/↓ crawls behind the focus and stutters: quick repeats jump at once, a lone press stays smooth */
+                        if (quick) P.gs.immediate(node, true); else P.gs.update(node, true);
                         /* the user outran the background fill: one more row right now, the rest in the background */
                         if (k >= G.shown - G.cols() && G.shown < items.length) G.more(G.cols());
                         G.ahead();
@@ -1324,6 +1327,23 @@
                 G.more(c);
                 aheadT = setTimeout(step, 16);
             }, 16);
+        };
+        /* The grid's cards are equal and in reading order, so the neighbour is plain index arithmetic. Navigator.move reads
+           getBoundingClientRect of EVERY card on each key press (a forced layout over the whole grid: hundreds of ms on a TV
+           box with a few hundred cards) - this is what made holding ↑/↓ stutter. */
+        G.step = function (dir) {
+            var items = G.def ? G.def.items : [], c = G.cols(), k = G.active, t;
+            if (!G.els.length) return;
+            if (dir === 'up') t = k - c;
+            else if (dir === 'left') t = k - 1;
+            else {
+                t = dir === 'down' ? k + c : k + 1;
+                if (t >= G.els.length && G.shown < items.length) G.more(Math.max(c, t - G.els.length + 1));
+                /* below a short last row: the last card, as the spatial search does */
+                if (dir === 'down' && t >= G.els.length && Math.floor(k / c) < Math.floor((G.els.length - 1) / c)) t = G.els.length - 1;
+            }
+            if (t < 0 || t >= G.els.length || t === k) return;
+            Lampa.Controller.collectionFocus(G.els[t], P.gs.render(true));
         };
         G.focusAt = function (k) {
             var n = G.def ? G.def.items.length : 0;
@@ -1440,10 +1460,10 @@
                 Lampa.Controller.collectionFocus(G.last || G.els[0] || false, P.gs.render(true));
             },
             update: function () { },
-            right: function () { Navigator.move('right'); },
-            left: function () { if (G.active % G.cols() === 0) P.toMenu(); else Navigator.move('left'); },
-            down: function () { Navigator.move('down'); },
-            up: function () { Navigator.move('up'); },
+            right: function () { G.step('right'); },
+            left: function () { if (G.active % G.cols() === 0) P.toMenu(); else G.step('left'); },
+            down: function () { G.step('down'); },
+            up: function () { G.step('up'); },
             back: function () { P.toMenu(); }
         });
         P.toMenu = function () { P.zone = 'menu'; Lampa.Controller.toggle('lampa_hub'); };

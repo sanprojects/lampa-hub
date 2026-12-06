@@ -1221,7 +1221,7 @@
         var cats = catRows(all, ctx);
 
         var A = {
-            search: { title: 'Поиск', sub: state.q ? '«' + state.q + '»' : '', n: String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' '), show: !!state.q, run: function () { page.search(all); } },
+            search: { title: 'Поиск', n: String(all.length).replace(/\B(?=(\d{3})+(?!\d))/g, ' '), run: function () { page.search(all); } },
             reload: { id: 'reload', title: 'Перезагрузить', sub: reloadSub(), pending: pending().add + pending().rem > 0, run: function () { window.location.reload(); } },
             refresh: { id: 'refresh', title: 'Обновить каталог', sub: 'обновлён ' + when, run: function () { runRefresh(); } },
             add: { title: 'Добавить по адресу', run: function () { page.addByUrl(); } },

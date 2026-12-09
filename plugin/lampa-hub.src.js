@@ -1263,6 +1263,9 @@
         /* enabled ones first, then broken first, then newest installed first */
         var instList = full.filter(function (p) { return inst[p.id]; }).sort(function (x, y) { return cmp(inst[y.id].status ? 1 : 0, inst[x.id].status ? 1 : 0) || cmp(broken(y), broken(x)) || (inst[y.id].ord || 0) - (inst[x.id].ord || 0); });
         var instOn = instList.filter(function (p) { return inst[p.id].status; }).length;
+        /* plugins another plugin loads run here too: they close the list, with the «Подключён» badge */
+        var conn = full.filter(function (p) { return !inst[p.id] && !isBlocked(p.url) && isLoaded(p); });
+        instOn += conn.length; instList = instList.concat(conn);
         var fresh = all.filter(function (p) { return p.updated && !p.found; }).sort(function (x, y) { return x.updated < y.updated ? 1 : -1; }).slice(0, 40);
         var hist = history().slice(0, 60);
         var popular = all.filter(function (p) { return p.popular && !p.found; });
@@ -1307,8 +1310,6 @@
         }
         rows.push({ id: 'inst', title: 'Установленные', count: instList.length, total: instList.length, nlabel: instOn + ' / ' + instList.length, items: instList, build: plug,
             empty: 'Здесь пока пусто. Выберите категорию слева, откройте плагин и нажмите «Установить».' });
-        var conn = all.filter(function (p) { return !inst[p.id] && !isBlocked(p.url) && isLoaded(p); });
-        if (conn.length) rows.push({ id: 'conn', title: 'Подключённые', count: conn.length, total: conn.length, items: conn, build: plug });
         if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, total: fresh.length, items: fresh, build: plug });
         if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, total: hist.length, items: hist, build: function (e) { return historyCard(e, ctx); } });
         if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, total: popular.length, items: popular, build: plug });

@@ -499,7 +499,25 @@
 
     /* start a just-added plugin now instead of at the next launch (the same call «Включить» makes); a plugin that is not written
        for a late start may still need the reload, which stays in the pending list */
-    function liveLoad(pl) { try { loadedMemo = null; if (!isLoaded({ id: keyOf(pl.url), url: pl.url })) Lampa.Plugins.push(pl); loadedMemo = null; } catch (e) { /* loads on next start */ } }
+    function liveLoad(pl) {
+        try { loadedMemo = null; if (!isLoaded({ id: keyOf(pl.url), url: pl.url })) { Lampa.Plugins.push(pl); holdFocus(); } loadedMemo = null; } catch (e) { /* loads on next start */ }
+    }
+    /* a plugin that starts late may switch Lampa's controller to its own screen and take the focus out of the hub:
+       a moment after it started, give the focus back to the list the user was on (only if the hub is still open and
+       nothing of ours - the list, the menu, a window or a selector - holds the focus) */
+    function holdFocus() {
+        var pg = page;
+        if (!pg) return;
+        [600, 1800, 4500].forEach(function (ms) {
+            setTimeout(function () {
+                if (page !== pg) return;
+                try {
+                    var n = (Lampa.Controller.enabled() || {}).name || '';
+                    if (!/^(lampa_hub|select|modal|input)/.test(n)) pg.toggle();
+                } catch (e) { /* ignore */ }
+            }, ms);
+        });
+    }
     function install(p, done) {
         if (installedMap()[p.id]) { noty('Уже установлен'); return done && done(); }
         if (isBlocked(p.url)) { noty('Lampa блокирует этот адрес — плагин не загрузится'); return done && done(); }
@@ -1104,13 +1122,13 @@
         else {
             items.push({ title: v.status ? 'Выключить' : 'Включить', run: function () { toggle(p); } });
             if (!v.cub && cubLogged() && !isBlocked(p.url)) items.push({ title: 'Установить в CUB', run: function () { installCub(p); } });
-            if (v.local) items.push({ title: 'Удалить', run: function () { uninstall(p); } });
+            if (v.local) items.push({ title: 'Удалить', rm: true, run: function () { uninstall(p); } });
         }
         items.push({ title: 'Копировать адрес', run: function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } } });
         items.push({ title: 'Подробнее', keep: true, run: function () { showDetail(p, back); } });
         Lampa.Select.show({ title: p.name, items: items, onBack: back, onSelect: function (a) {
             if (a.keep) return a.run();
-            a.run(); refreshCards(); if (page) page.rebuild(true); syncReload(); back && back();   /* rebuild: «Установленные» recount and re-sort */
+            a.run(); refreshCards(); if (page) page.after(a.rm); syncReload(); back && back();   /* «Установленные» is redrawn only when it is the open row */
         } });
     }
 
@@ -1507,6 +1525,22 @@
             P.menuNodes[def.id] = n;
             return n;
         }
+        /* after an install / enable / disable: update what changed in place (badges, counters, rows not on screen) without
+           redrawing the grid the user is looking at; a redraw makes the list flash and can move the focus */
+        P.sync = function () {
+            var plan = planRows(P.state);
+            plan.forEach(function (d) {
+                var old = (P.defs || []).filter(function (x) { return x.id === d.id; })[0];
+                if (!old) return;
+                old.count = d.count; old.total = d.total; old.nlabel = d.nlabel; old.build = d.build;
+                if (G.def !== old) old.items = d.items;
+                var n = P.menuNodes[d.id];
+                if (n && n.childNodes[1]) n.childNodes[1].textContent = d.nlabel || fmt(d.total);
+            });
+            refreshCards(); syncReload();
+        };
+        /* the row the user is on needs a redraw only when its content changes (the installed list); otherwise sync */
+        P.after = function (removed) { if (removed || (G.def && G.def.id === 'inst')) P.rebuild(true); else P.sync(); };
         P.fill = function (keepId, keepIdx) {
             P.clear();
             var plan = P.defs = planRows(P.state), body = P.side.body(true), def = null;
@@ -1904,12 +1938,13 @@
             b.on('hover:enter', fn); btns.append(b);
         }
         /* закрыть диалог сразу и обновить карточку на месте: без перерисовки страницы */
-        function finish() { Lampa.Modal.close(); setTimeout(function () { refreshCards(); if (page) page.rebuild(true); syncReload(); back && back(); }, 30); }
+        function finish(rm) { Lampa.Modal.close(); setTimeout(function () { refreshCards(); if (page) page.after(rm === true); syncReload(); back && back(); }, 30); }
+        function finishRm() { finish(true); }
         if (!inst) { if (!isBlocked(p.url)) { btn('Установить', function () { install(p, finish); }); if (cubLogged()) btn('Установить в CUB', function () { installCub(p, finish); }); } }
         else {
             btn(inst.status ? 'Выключить' : 'Включить', function () { toggle(p, finish); });
             if (!inst.cub && cubLogged() && !isBlocked(p.url)) btn('Установить в CUB', function () { installCub(p, finish); });
-            btn('Удалить', function () { uninstall(p, finish); });
+            btn('Удалить', function () { uninstall(p, finishRm); });
         }
         btn('Копировать адрес', function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } });
         html.append(btns);

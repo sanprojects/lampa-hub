@@ -1178,6 +1178,24 @@
     function described(p) { return (p.img || p.cover ? 1 : 0) + (goodText(p.descr) || goodText(p.adescr) || goodText(p.about) ? 1 : 0); }
     /* a probed url that did not answer 200 sorts last, trusted or not (same as the build's sort_key) */
     function dead(p) { return p.probe && p.probe.http !== 200 ? 1 : 0; }
+    /* «usefulness» = how many independent signals say the plugin is worth installing; only signals the catalog already has.
+       A dead or risky plugin never scores. Months are counted from the newest of updated/pushed. */
+    function nameKey(p) { return String(p.name || '').toLowerCase().replace(/[^a-zа-яё0-9]+/g, ''); }
+    function ageMonths(p) { var d = p.updated || p.pushed; if (!d) return null; var t = Date.parse(d); return isNaN(t) ? null : (Date.now() - t) / 2592e6; }
+    function score(p) {
+        if (dead(p) || isRisk(p) || isBlocked(p.url)) return -1;
+        var m = ageMonths(p), sc = Math.min(4, (p.sources || []).length) + Math.log(1 + (p.stars || 0)) / Math.LN2 * 1.5
+            + (trustedOk(p) ? 3 : 0) + (described(p) ? 1 : 0) - riskRank(p) * 2 + (p.probe && p.probe.lampa ? 1 : 0);
+        sc += m == null ? 0 : m <= 6 ? 2 : m <= 12 ? 1 : m > 24 ? -1 : 0;
+        return sc;
+    }
+    var REC_MIN = 10, REC_MAX = 60;
+    /* one best plugin per name (the rest are variants of it), best first */
+    function recommended(list) {
+        var best = {};
+        list.forEach(function (p) { var k = nameKey(p); if (!k) return; var sc = score(p); if (sc < REC_MIN) return; if (!best[k] || sc > best[k].sc) best[k] = { p: p, sc: sc }; });
+        return Object.keys(best).map(function (k) { return best[k]; }).sort(function (x, y) { return y.sc - x.sc; }).slice(0, REC_MAX).map(function (x) { return x.p; });
+    }
     function byTrust(x, y) {
         return cmp(dead(x), dead(y)) || cmp(trustedOk(y) ? 1 : 0, trustedOk(x) ? 1 : 0) || cmp(riskRank(x), riskRank(y)) || cmp(described(y), described(x)) || cmp(y.stars || 0, x.stars || 0) ||
             cmp(y.updated || y.pushed || '', x.updated || x.pushed || '') ||
@@ -1318,6 +1336,8 @@
             empty: 'Здесь пока пусто. Выберите категорию слева, откройте плагин и нажмите «Установить».' });
         if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, total: fresh.length, items: fresh, build: plug });
         if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, total: hist.length, items: hist, build: function (e) { return historyCard(e, ctx); } });
+        var rec = recommended(all.filter(function (p) { return !inst[p.id] && !p.found && !isLoaded(p); }));
+        if (rec.length) rows.push({ id: 'rec', title: 'Рекомендуем', count: rec.length, total: rec.length, items: rec, build: plug });
         if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, total: popular.length, items: popular, build: plug });
         if (ghFound.length) rows.push({ id: 'github', title: GH_GROUP, count: ghFound.length, total: ghFound.length, items: ghFound, build: plug });
         cats.forEach(function (r) { rows.push(r); });
@@ -1715,6 +1735,12 @@
         seen[p.id] = 1;
         (p.descr_from ? all.filter(function (x) { return x.id === p.descr_from; }) : []).concat((p.mirrors || []).map(function (m) { return all.filter(function (x) { return x.id !== p.id && samePlugin(x, m); })[0]; }))
             .forEach(function (x) { if (x && !seen[x.id]) { seen[x.id] = 1; rows.push(linkRow(x.id === p.descr_from ? 'Оригинал' : 'Копия / зеркало', x, back)); } });
+        var nk = nameKey(p), vars = nk ? all.filter(function (x) { return !seen[x.id] && nameKey(x) === nk; }).sort(function (x, y) { return score(y) - score(x); }) : [];
+        if (vars.length) {
+            rows.push(el('div', 'hub-rd__l', 'Другие варианты с таким названием (' + vars.length + '):'));
+            vars.slice(0, 6).forEach(function (x) { seen[x.id] = 1; x.dup = true; rows.push(linkRow('•', x, back)); });
+            if (vars.length > 6) rows.push(el('div', 'hub-rd__l hub-rd__note', 'и ещё ' + (vars.length - 6)));
+        }
         if (a) {
             var mine = all.filter(function (x) { return x.author && x.author.toLowerCase() === a && !seen[x.id]; })
                 .sort(function (x, y) { return (y.stars || 0) - (x.stars || 0); });

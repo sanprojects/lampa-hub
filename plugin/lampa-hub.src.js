@@ -1336,7 +1336,7 @@
             empty: 'Здесь пока пусто. Выберите категорию слева, откройте плагин и нажмите «Установить».' });
         if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, total: fresh.length, items: fresh, build: plug });
         if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, total: hist.length, items: hist, build: function (e) { return historyCard(e, ctx); } });
-        var rec = recommended(all.filter(function (p) { return !inst[p.id] && !p.found && !isLoaded(p); }));
+        var rec = recommended(all.filter(function (p) { return !p.found; }));   /* installed ones stay (with their badge): a card must not vanish from under the cursor right after «Установить» */
         if (rec.length) rows.push({ id: 'rec', title: 'Рекомендуем', count: rec.length, total: rec.length, items: rec, build: plug });
         if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, total: popular.length, items: popular, build: plug });
         if (ghFound.length) rows.push({ id: 'github', title: GH_GROUP, count: ghFound.length, total: ghFound.length, items: ghFound, build: plug });

@@ -1510,7 +1510,7 @@
         P.fill = function (keepId, keepIdx) {
             P.clear();
             var plan = P.defs = planRows(P.state), body = P.side.body(true), def = null;
-            subEl.text('v' + HUB_VERSION + ' · ' + fmt(plan.total) + ' без дублей');
+            subEl.text('v' + HUB_VERSION + (SEED && SEED.hub_version ? ' (' + String(SEED.hub_version).replace(/^\d{4}-\d\d-\d\d\+/, '') + ')' : '') + ' · ' + fmt(plan.total) + ' без дублей');   /* build sha: shows which build is running */
             plan.top.forEach(function (a) { body.appendChild(menuFocus(actionCard(a))); });
             body.appendChild(el('div', 'hub-sep'));
             var tagSep = false;

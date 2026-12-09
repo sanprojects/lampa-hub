@@ -2416,8 +2416,31 @@ def bake(catalog):
     return len(js), len(seed), len(det)
 
 
+def rebake():
+    """Fast path for a change that only touches the plugin code: take the live catalog, probe cache and report as they are,
+    stamp the new hub_version and bake the new dist/lampa-hub.js (seconds instead of a full ~15 minute crawl)."""
+    prev = previous_catalog()
+    if not prev:
+        sys.exit('rebake: the published catalog is unavailable, run a full build')
+    dist = os.path.join(ROOT, 'dist')
+    os.makedirs(dist, exist_ok=True)
+    base = PUBLISHED.rsplit('/', 1)[0] + '/'
+    for name in ('probe-cache.json', 'build-report.json'):
+        st, _, data = get(base + name, timeout=120)
+        if st != 200:
+            sys.exit('rebake: %s unavailable (HTTP %s), run a full build' % (name, st))
+        open(os.path.join(dist, name), 'wb').write(data)
+    prev['hub_version'] = hub_version()
+    rep = json.load(open(os.path.join(dist, 'build-report.json'), encoding='utf-8'))
+    rep['hub_version'] = prev['hub_version']
+    json.dump(rep, open(os.path.join(dist, 'build-report.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    json.dump(publish(prev), open(os.path.join(dist, 'catalog.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    print('rebaked from the published catalog (%d plugins); baked, bytes:' % len(prev['plugins']), bake(prev))
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--rebake', action='store_true', help='only re-bake dist/lampa-hub.js from the published catalog (no crawl)')
     ap.add_argument('--no-github', action='store_true')
     ap.add_argument('--no-probe', action='store_true')
     ap.add_argument('--no-search', action='store_true', help='skip the GitHub code search for third-party hosted plugins')
@@ -2425,6 +2448,8 @@ def main():
     ap.add_argument('--full', action='store_true', help='ignore the previous probe cache: download and analyse every plugin again')
     ap.add_argument('--cache', metavar='PATH', help='previous probe-cache.json (path or URL; default: the one published next to catalog.json)')
     a = ap.parse_args()
+    if a.rebake:
+        return rebake()
     if a.full:
         print('probe cache: --full, every plugin is downloaded again')
         CACHE_LOAD.update(status='full')

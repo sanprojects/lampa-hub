@@ -28,6 +28,8 @@ jobs:
     steps:
       # python3 (3.12) is preinstalled on ubuntu-latest, no setup-python step; the build has no pip dependencies
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0   # the push diff against github.event.before decides between a full build and a re-bake
       - name: Build catalog and plugin
         env:
           # The job token hits the code-search rate limit (HTTP 429) after a few pages: each build fetches the stalest
@@ -38,7 +40,18 @@ jobs:
           # tokens / keys / URLs with credentials in it. Not implemented: no call is made and no secret is required.
           GITHUB_TOKEN: ${{ github.token }}
           ALLOW_SHRINK: ${{ inputs.allow_shrink && '--allow-shrink' || '' }}
-        run: python3 -I build/build.py $ALLOW_SHRINK
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # A push that changes only the plugin code, docs or this workflow does not need a new crawl: re-bake from the
+          # published catalog (seconds). The schedule, manual runs and any change to build/ do the full build.
+          MODE=full
+          if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if ! git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qvE '^(plugin/|docs/|README\.md$|\.github/workflows/)'; then MODE=rebake; fi
+          fi
+          echo "mode: $MODE"
+          if [ "$MODE" = rebake ]; then python3 -I build/build.py --rebake || python3 -I build/build.py $ALLOW_SHRINK
+          else python3 -I build/build.py $ALLOW_SHRINK; fi
       - name: Landing page
         run: |
           cat > dist/index.html <<HTML

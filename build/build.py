@@ -2388,6 +2388,15 @@ def hub_version():
     return NOW + '+' + (sha or 'local')
 
 
+def semver():
+    """'1.<number of commits>': grows with every change to the repo, so the header shows a version that really moves."""
+    try:
+        n = subprocess.run(['git', 'rev-list', '--count', 'HEAD'], cwd=ROOT, capture_output=True, text=True, timeout=10).stdout.strip()
+        return '1.' + n if n.isdigit() else '1.0'
+    except Exception:
+        return '1.0'
+
+
 def bake(catalog):
     """Write dist/seed.json (compact catalog), dist/details.json and dist/lampa-hub.js pointing at both by content hash.
 
@@ -2407,6 +2416,7 @@ def bake(catalog):
     open(os.path.join(ROOT, 'dist', 'details.json'), 'w', encoding='utf-8').write(det)
     ver = hashlib.sha1(seed.encode('utf-8')).hexdigest()[:12]
     js = tpl.replace("/*__SEED_URL__*/''", json.dumps('seed.json?v=' + ver), 1)
+    js = js.replace("var HUB_VERSION = '1.0.0';", "var HUB_VERSION = %s;" % json.dumps(semver()), 1)
     assert js != tpl, 'SEED_URL placeholder not found'
     if "/*__DETAILS_URL__*/''" in js:
         js = js.replace("/*__DETAILS_URL__*/''", json.dumps('details.json?v=' + hashlib.sha1(det.encode('utf-8')).hexdigest()[:12]), 1)

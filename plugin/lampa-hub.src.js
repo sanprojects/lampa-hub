@@ -420,7 +420,7 @@
         var m = {}, urls = [];
         try { [].forEach.call(document.querySelectorAll('script[src]'), function (e) { urls.push(e.getAttribute('src')); }); } catch (e) { /* ignore */ }
         try { (performance.getEntriesByType('resource') || []).forEach(function (r) { if (r.initiatorType === 'script') urls.push(r.name); }); } catch (e) { /* ignore */ }
-        urls.forEach(function (u) { if (u) m[keyOf(u)] = 1; });
+        urls.forEach(function (u) { if (u) { var k = keyOf(u); if (!m[k] || /[?&]email=/.test(u)) m[k] = u; } });
         return (loadedMemo = m);
     }
     function isLoaded(p) {
@@ -566,6 +566,25 @@
             if (v.cub.author) return fail();   /* «extensions» из каталога CUB: удаление ими не проверено */
             Lampa.Account.Api.load('plugins/remove', {}, { id: v.cub.id }).then(function (r) { if (r && r.secuses) gone(); else fail(); }, fail);
         } catch (e) { fail(); }
+    }
+    /* who loads a «connected» plugin: the installed plugin whose code mentions its address (a loader bundle such as skaz.tv/tv.js).
+       Bodies are fetched once per session, only when a connected plugin's window is opened */
+    var LOADER_BODY = {};
+    function ldName(e) { return e.v.name || keyOf(e.v.url).replace(/\?.*$/, ''); }
+    function findLoaders(p, cb) {
+        var inst = installedMap(), seen = {}, list = [];
+        Object.keys(inst).forEach(function (k) { var v = inst[k]; if (v.status && !isHub(v.url) && !seen[v.url]) { seen[v.url] = 1; list.push({ key: k, v: v }); } });
+        var k0 = keyOf(p.url), host = k0.split('/')[0], file = k0.split('/').pop().split('?')[0], out = [];
+        function has(b) { return b.indexOf(k0) >= 0 || b.indexOf(p.url.replace(/^https?:\/\//, '').split('?')[0]) >= 0 || (file.length > 5 && b.indexOf(host) >= 0 && b.indexOf(file) >= 0); }
+        var n = 0;
+        if (!list.length) return cb(out);
+        list.forEach(function (e) {
+            function got(b) { if (b && has(b)) out.push(e); if (++n === list.length) cb(out); }
+            /* fetch it the way Lampa did (with its query: some servers answer per user, e.g. skaz.tv returns an empty stub otherwise) */
+            var u = loadedMap()[e.key] || e.v.url;
+            if (LOADER_BODY[u] != null) return got(LOADER_BODY[u]);
+            http(u, { timeout: 12000 }, function (b) { LOADER_BODY[u] = b; got(b); }, function () { LOADER_BODY[u] = ''; got(''); });
+        });
     }
     function toggle(p, done) {
         var v = installedMap()[p.id];
@@ -1288,6 +1307,8 @@
         }
         rows.push({ id: 'inst', title: 'Установленные', count: instList.length, total: instList.length, nlabel: instOn + ' / ' + instList.length, items: instList, build: plug,
             empty: 'Здесь пока пусто. Выберите категорию слева, откройте плагин и нажмите «Установить».' });
+        var conn = all.filter(function (p) { return !inst[p.id] && !isBlocked(p.url) && isLoaded(p); });
+        if (conn.length) rows.push({ id: 'conn', title: 'Подключённые', count: conn.length, total: conn.length, items: conn, build: plug });
         if (fresh.length) rows.push({ id: 'fresh', title: 'Новое и обновлённое', count: fresh.length, total: fresh.length, items: fresh, build: plug });
         if (hist.length) rows.push({ id: 'hist', title: 'История', count: history().length, total: hist.length, items: hist, build: function (e) { return historyCard(e, ctx); } });
         if (popular.length) rows.push({ id: 'popular', title: 'Популярные', count: popular.length, total: popular.length, items: popular, build: plug });
@@ -1859,6 +1880,15 @@
         }
         btn('Копировать адрес', function () { try { Lampa.Utils.copyTextToClipboard(p.url, function () { noty('Адрес скопирован'); }, function () { noty(p.url); }); } catch (e) { noty(p.url); } });
         html.append(btns);
+        if (!inst && isLoaded(p)) {
+            var ld = el('div', 'hub-rd__l hub-rd__note', 'Подключён другим плагином. Ищу, каким…'); html.append(ld);
+            findLoaders(p, function (arr) {
+                if (!arr.length) { ld.textContent = 'Подключён не через «Расширения» и не через CUB; какой плагин его загружает, определить не удалось.'; return; }
+                ld.textContent = 'Подключает: ' + arr.map(ldName).join(', ') + '. Отдельно его не выключить: он подгружается при каждом запуске, поэтому можно выключить плагин, который его подключает.';
+                arr.forEach(function (e) { btn('Выключить ' + ldName(e), function () { toggle({ id: e.key, name: ldName(e) }, finish); }); });
+                try { Lampa.Modal.toggle(); } catch (e) { /* the new buttons join the window's navigation */ }
+            });
+        }
         if (isBlocked(p.url)) html.append(el('div', 'hub-rd__note hub-rd__l', 'Lampa не загружает плагины с этого адреса (чёрный список Lampa), поэтому установить его нельзя.'));
         if (inst && inst.cub && !inst.local) html.append(el('div', 'hub-rd__note hub-rd__l', 'Установлен через CUB — «Удалить» уберёт его и из аккаунта CUB (неофициальный запрос к API cub.red).'));
 

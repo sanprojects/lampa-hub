@@ -497,11 +497,16 @@
         reloadNode.className = reloadNode.className.replace(' hub-act--pending', '') + (c.add || c.rem ? ' hub-act--pending' : '');
     }
 
+    /* start a just-added plugin now instead of at the next launch (the same call «Включить» makes); a plugin that is not written
+       for a late start may still need the reload, which stays in the pending list */
+    function liveLoad(pl) { try { loadedMemo = null; if (!isLoaded({ id: keyOf(pl.url), url: pl.url })) Lampa.Plugins.push(pl); loadedMemo = null; } catch (e) { /* loads on next start */ } }
     function install(p, done) {
         if (installedMap()[p.id]) { noty('Уже установлен'); return done && done(); }
         if (isBlocked(p.url)) { noty('Lampa блокирует этот адрес — плагин не загрузится'); return done && done(); }
         touch(p.id);
-        Lampa.Plugins.add({ url: p.url, status: 1, name: p.name, author: p.author || '@hub' });
+        var np = { url: p.url, status: 1, name: p.name, author: p.author || '@hub' };
+        Lampa.Plugins.add(np);
+        liveLoad(np);
         dirty();
         logEvent('installed', p);
         noty('Установлен: ' + p.name);
@@ -522,6 +527,7 @@
                 var list = cubAll().filter(function (c) { return c.id !== np.id; });
                 list.push(np);
                 lset('account_plugins', list);
+                if (!have) liveLoad(np);
                 dirty();
                 logEvent('installed', p);
                 noty('Установлен в CUB: ' + p.name);

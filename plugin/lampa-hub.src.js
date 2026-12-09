@@ -411,7 +411,23 @@
        «Расширения», плагин из CUB можно включить/выключить (через Account.Api.pluginToggle); удаляется он неофициальным
        вызовом тем же API, что и сайт cub.red/plugins (POST <cub_domain>/api/plugins/remove {id}, заголовки token/profile). */
     var instMemo = null, cubMem = null;
-    function dirty() { instMemo = null; cubMem = null; }
+    function dirty() { instMemo = null; cubMem = null; loadedMemo = null; }
+    /* plugins that something else pulled in (another plugin's loader, a bundle): they run in this Lampa but are in neither
+       Storage 'plugins' nor the CUB account, so «Расширения» does not list them either. Seen by their script tag / network entry */
+    var loadedMemo = null;
+    function loadedMap() {
+        if (loadedMemo) return loadedMemo;
+        var m = {}, urls = [];
+        try { [].forEach.call(document.querySelectorAll('script[src]'), function (e) { urls.push(e.getAttribute('src')); }); } catch (e) { /* ignore */ }
+        try { (performance.getEntriesByType('resource') || []).forEach(function (r) { if (r.initiatorType === 'script') urls.push(r.name); }); } catch (e) { /* ignore */ }
+        urls.forEach(function (u) { if (u) m[keyOf(u)] = 1; });
+        return (loadedMemo = m);
+    }
+    function isLoaded(p) {
+        var m = loadedMap();
+        if (m[p.id]) return true;
+        return (p.mirrors || []).some(function (u) { return m[keyOf(u)]; });
+    }
     function cubAll() {
         if (!cubMem) {
             var a = ls('account_plugins', '[]');
@@ -985,6 +1001,7 @@
         if (isBlocked(p.url)) return ['Заблокирован Lampa', 'bad'];
         /* an update is an icon next to the state, it never replaces the state */
         if (v) return [!v.status ? 'Выключен' : 'Установлен', !v.status ? 'bad' : 'free', updatedSince(p, ctx.it)];
+        if (isLoaded(p)) return ['Подключён', 'free'];
         if (ctx.nw[p.id]) return ['Новое', 'shareware'];
         if (p.found) return ['GitHub', 'paid'];
         return null;
